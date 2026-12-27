@@ -258,3 +258,70 @@ pub async fn admin_update_settings(allow_registration: bool) -> Result<AdminSett
     )
     .await
 }
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct BiliFeedItem {
+    pub bvid: String,
+    pub title: String,
+    pub cover: Option<String>,
+    pub duration_secs: Option<f64>,
+    pub owner_name: Option<String>,
+    pub view_count: Option<u64>,
+    pub progress_secs: Option<f64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BiliHistoryPage {
+    pub items: Vec<BiliFeedItem>,
+    pub cursor_max: i64,
+    pub cursor_view_at: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BiliSponsorSegment {
+    pub uuid: String,
+    pub start_secs: f64,
+    pub end_secs: f64,
+    pub category: String,
+    #[allow(dead_code)]
+    pub action_type: String,
+}
+
+pub async fn fetch_bili_rcmd(provider_id: Uuid, fresh_idx: u32, ps: u32) -> Result<Vec<BiliFeedItem>, String> {
+    #[derive(Deserialize)]
+    struct Wrap {
+        items: Vec<BiliFeedItem>,
+    }
+    req::<Wrap>(
+        Method::GET,
+        &format!("/api/providers/{provider_id}/bilibili/rcmd?fresh_idx={fresh_idx}&ps={ps}"),
+        None::<&()>,
+    )
+    .await
+    .map(|w| w.items)
+}
+
+pub async fn fetch_bili_history(
+    provider_id: Uuid,
+    max: i64,
+    view_at: i64,
+    ps: u32,
+) -> Result<BiliHistoryPage, String> {
+    req(
+        Method::GET,
+        &format!("/api/providers/{provider_id}/bilibili/history?max={max}&view_at={view_at}&ps={ps}"),
+        None::<&()>,
+    )
+    .await
+}
+
+pub async fn fetch_bili_sponsor(target: &str) -> Result<Vec<BiliSponsorSegment>, String> {
+    #[derive(Deserialize)]
+    struct Wrap {
+        segments: Vec<BiliSponsorSegment>,
+    }
+    let t = js_sys::encode_uri_component(target);
+    req::<Wrap>(Method::GET, &format!("/api/media/sponsor?target={t}"), None::<&()>)
+        .await
+        .map(|w| w.segments)
+}

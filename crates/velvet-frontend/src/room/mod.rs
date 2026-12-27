@@ -1,3 +1,4 @@
+mod bili_feed;
 mod player;
 mod sidebar;
 mod state;
@@ -19,7 +20,7 @@ use crate::bridge::{
 use crate::i18n::use_lang;
 use crate::icons::icon;
 use crate::modals::ShortcutsModal;
-use crate::storage::{get_str, now_ms, THEATER_KEY, VOL_KEY};
+use crate::storage::{get_str, now_ms, SKIP_SPONSOR_KEY, THEATER_KEY, VOL_KEY};
 
 use self::player::{ComposerBar, PlayerDock};
 use self::sidebar::{AddMediaModal, Sidebar};
@@ -72,6 +73,9 @@ pub fn RoomView(
         active_qn: RwSignal::new(None),
         cdns: RwSignal::new(Vec::new()),
         active_cdn: RwSignal::new(None),
+        sponsor_segments: RwSignal::new(Vec::new()),
+        skipped_uuids: StoredValue::new_local(Vec::new()),
+        skip_sponsor: RwSignal::new(get_str(SKIP_SPONSOR_KEY).as_deref() != Some("0")),
         dm_enabled: RwSignal::new(true),
         dm_opacity: RwSignal::new(0.9),
         dm_color: RwSignal::new("#ffffff".to_string()),
@@ -229,6 +233,28 @@ pub fn RoomView(
             }
             if v.video_width() > 0 && v.video_height() > 0 {
                 ctx.res_label.set(format!("{}×{}", v.video_width(), v.video_height()));
+            }
+            // BSB SponsorBlock auto-skip
+            if ctx.skip_sponsor.get_untracked() {
+                let now_t = v.current_time();
+                let segs = ctx.sponsor_segments.get_untracked();
+                if let Some(seg) = segs.into_iter().find(|s| now_t >= s.start_secs && now_t < s.end_secs - 0.5) {
+                    let already = ctx.skipped_uuids.with_value(|list| list.contains(&seg.uuid));
+                    if !already {
+                        ctx.skipped_uuids.update_value(|list| list.push(seg.uuid.clone()));
+                        v.set_current_time(seg.end_secs);
+                        ctx.current_time.set(seg.end_secs);
+                        let label = match seg.category.as_str() {
+                            "sponsor" => "赞助广告",
+                            "selfpromo" => "恰饭/推广",
+                            "interaction" => "三连提醒",
+                            "intro" => "片头",
+                            "outro" => "片尾",
+                            _ => "跳过片段",
+                        };
+                        ctx.show_hud(format!("⏭ 已跳过{label}"));
+                    }
+                }
             }
         }
     };

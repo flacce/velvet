@@ -9,7 +9,7 @@ use web_sys::{MessageEvent, WebSocket};
 use crate::api;
 use crate::bridge::{bridge_attach, bridge_danmaku_load, bridge_danmaku_push_live, bridge_detach};
 use crate::i18n::Lang;
-use crate::storage::{get_token, now_ms, ws_url_for_room};
+use crate::storage::{get_str, get_token, now_ms, ws_url_for_room, BILI_PLAY_PID_KEY};
 
 use super::state::{engine_hint_str, now_hhmm, video_el, with_suppress, ChatEntry, RoomCtx};
 
@@ -66,11 +66,23 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
         ctx.current_media.set(None);
         ctx.qualities.set(Vec::new());
         ctx.cdns.set(Vec::new());
+        ctx.sponsor_segments.set(Vec::new());
+        ctx.skipped_uuids.update_value(|v| v.clear());
         ctx.res_label.set(String::new());
         bridge_detach();
         return;
     };
     ctx.current_media.set(Some(m.clone()));
+    ctx.sponsor_segments.set(Vec::new());
+    ctx.skipped_uuids.update_value(|v| v.clear());
+
+    let effective_pid = if m.provider_kind == velvet_common::models::ProviderKind::Bilibili {
+        m.provider_id.or_else(|| {
+            get_str(BILI_PLAY_PID_KEY).and_then(|s| uuid::Uuid::parse_str(&s).ok())
+        })
+    } else {
+        m.provider_id
+    };
 
     let qn = ctx.preferred_qn();
     let cdn = ctx.preferred_cdn();
@@ -78,7 +90,7 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
 
     spawn_local(async move {
         let req = velvet_common::dto::ResolveMediaRequest {
-            provider_id: m.provider_id,
+            provider_id: effective_pid,
             provider_kind: Some(m.provider_kind),
             target: m.source.clone(),
             quality: qn,
@@ -131,11 +143,18 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
         if let Ok(list) = api::list_danmaku(&room_id, Some(m.id)).await {
             all_dm.extend(list.items);
         }
-        if let Ok(ext) = api::fetch_media_danmaku(m.provider_id, m.provider_kind, &m.source).await {
+        if let Ok(ext) = api::fetch_media_danmaku(effective_pid, m.provider_kind, &m.source).await {
             all_dm.extend(ext.items);
         }
         if let Ok(json) = serde_json::to_string(&all_dm) {
             bridge_danmaku_load(&json);
+        }
+
+        // Load BSB SponsorBlock skip segments (https://bsb.prts.cc) for Bilibili videos
+        if m.provider_kind == velvet_common::models::ProviderKind::Bilibili
+            && let Ok(segs) = api::fetch_bili_sponsor(&m.source).await
+        {
+            ctx.sponsor_segments.set(segs);
         }
     });
 }

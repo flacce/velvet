@@ -600,7 +600,7 @@ struct BiliDurl {
 
 /// Bilibili provider resolving public metadata and stream URLs with graceful error reporting.
 pub struct BilibiliProvider {
-    client: reqwest::Client,
+    pub(crate) client: reqwest::Client,
     risk_cache: BiliRiskCache,
 }
 
@@ -624,7 +624,7 @@ impl BilibiliProvider {
         }
     }
 
-    async fn build_headers_with_buvid(&self, config: &ProviderConfig) -> BTreeMap<String, String> {
+    pub(crate) async fn build_headers_with_buvid(&self, config: &ProviderConfig) -> BTreeMap<String, String> {
         let mut headers = Self::build_headers(config);
         let existing_cookie = headers.get("Cookie").cloned().unwrap_or_default();
         if let Some((b3, b4)) = self.risk_cache.get_or_fetch_buvid(&self.client).await {
@@ -636,7 +636,7 @@ impl BilibiliProvider {
         headers
     }
 
-    async fn get_or_fetch_wbi_mixin(&self, headers: &BTreeMap<String, String>) -> Option<String> {
+    pub(crate) async fn get_or_fetch_wbi_mixin(&self, headers: &BTreeMap<String, String>) -> Option<String> {
         if let Some(cached) = self.risk_cache.get_wbi_mixin().await {
             return Some(cached);
         }

@@ -30,7 +30,7 @@ jobs:
 
       - name: Check WebUI JS syntax
         run: |
-          for f in crates/velvet-webui/assets/js/*.js crates/velvet-webui/assets/app.js; do
+          for f in crates/velvet-webui/assets/js/*.js crates/velvet-frontend/media_bridge.js; do
             node --check "$f"
           done
 

@@ -156,28 +156,12 @@ mod tests {
     fn required_assets_are_embedded_with_compression_and_etag() {
         let required = [
             "/index.html",
-            "/app.css",
             "/css/tokens.css",
             "/css/layout.css",
             "/css/cinema.css",
-            "/app.js",
-            "/js/api.js",
             "/js/audio.js",
             "/js/danmaku.js",
-            "/js/i18n.js",
-            "/js/i18n_zh.js",
-            "/js/i18n_en.js",
-            "/js/icons.js",
             "/js/player.js",
-            "/js/ui.js",
-            "/js/lobby.js",
-            "/js/providers_modal.js",
-            "/js/providers_auth.js",
-            "/js/qr_svg.js",
-            "/js/media_picker.js",
-            "/js/room.js",
-            "/js/room_view.js",
-            "/js/users_modal.js",
             "/vendor/hls-1.7.4.min.js",
             "/vendor/mpegts-1.8.2.js",
             "/vendor/dash-5.3.0.min.js",
@@ -203,7 +187,6 @@ mod tests {
             "css/tokens.css",
             "css/layout.css",
             "css/cinema.css",
-            "js/i18n.js",
         ] {
             assert!(
                 index_html.contains(needle),
@@ -214,7 +197,7 @@ mod tests {
 
     #[test]
     fn serve_asset_negotiates_brotli_gzip_and_304() {
-        let asset = get_asset("/app.js").expect("app.js must exist");
+        let asset = get_asset("/js/player.js").expect("player.js must exist");
 
         // Brotli
         let mut h_br = HeaderMap::new();
@@ -222,7 +205,7 @@ mod tests {
             header::ACCEPT_ENCODING,
             HeaderValue::from_static("gzip, deflate, br"),
         );
-        let resp_br = serve_asset("/app.js", &h_br);
+        let resp_br = serve_asset("/js/player.js", &h_br);
         assert_eq!(resp_br.status(), StatusCode::OK);
         assert_eq!(
             resp_br.headers().get(header::CONTENT_ENCODING).and_then(|v| v.to_str().ok()),
@@ -240,7 +223,7 @@ mod tests {
         // Gzip
         let mut h_gz = HeaderMap::new();
         h_gz.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
-        let resp_gz = serve_asset("/app.js", &h_gz);
+        let resp_gz = serve_asset("/js/player.js", &h_gz);
         assert_eq!(resp_gz.status(), StatusCode::OK);
         assert_eq!(
             resp_gz.headers().get(header::CONTENT_ENCODING).and_then(|v| v.to_str().ok()),
@@ -249,7 +232,7 @@ mod tests {
 
         // Identity
         let h_none = HeaderMap::new();
-        let resp_raw = serve_asset("/app.js", &h_none);
+        let resp_raw = serve_asset("/js/player.js", &h_none);
         assert_eq!(resp_raw.status(), StatusCode::OK);
         assert!(resp_raw.headers().get(header::CONTENT_ENCODING).is_none());
 
@@ -259,7 +242,7 @@ mod tests {
             header::IF_NONE_MATCH,
             HeaderValue::from_str(asset.etag).unwrap(),
         );
-        let resp_304 = serve_asset("/app.js", &h_inm);
+        let resp_304 = serve_asset("/js/player.js", &h_inm);
         assert_eq!(resp_304.status(), StatusCode::NOT_MODIFIED);
 
         // SPA fallback

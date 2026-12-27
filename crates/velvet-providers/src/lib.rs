@@ -6,6 +6,7 @@
 
 pub mod alist;
 pub mod bili_danmaku;
+pub mod bili_extras;
 pub mod bili_wbi;
 pub mod bilibili;
 pub mod direct;
@@ -15,6 +16,7 @@ pub mod registry;
 pub mod sniff;
 
 pub use alist::{AlistLoginResult, AlistProvider, alist_password_hash};
+pub use bili_extras::{BiliFeedItem, BiliHistoryPage, BiliSponsorSegment};
 pub use bilibili::{
     BiliAccountInfo, BiliDashResolved, BiliDashStreamInfo, BiliQrCode, BiliQrPollResult,
     BiliResolveOutput, BiliVideoId, BilibiliProvider, bili_cdn_options, build_dash_mpd,

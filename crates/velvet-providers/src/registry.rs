@@ -7,8 +7,9 @@ use velvet_common::{
 use uuid::Uuid;
 
 use crate::{
-    AlistLoginResult, AlistProvider, BiliAccountInfo, BiliQrCode, BiliQrPollResult,
-    BiliResolveOutput, BilibiliProvider, DirectProvider, LocalProvider,
+    AlistLoginResult, AlistProvider, BiliAccountInfo, BiliFeedItem, BiliHistoryPage, BiliQrCode,
+    BiliQrPollResult, BiliResolveOutput, BiliSponsorSegment, BilibiliProvider, DirectProvider,
+    LocalProvider,
 };
 
 /// Holds all built-in media providers and dispatches requests by [`ProviderConfig::kind`].
@@ -104,6 +105,34 @@ impl ProviderRegistry {
         target: &str,
     ) -> AppResult<Vec<DanmakuItem>> {
         self.bilibili.fetch_danmaku(config, target).await
+    }
+
+    /// Fetches Bilibili personalized home feed recommendations.
+    pub async fn bilibili_fetch_rcmd(
+        &self,
+        config: &ProviderConfig,
+        fresh_idx: u32,
+        ps: u32,
+    ) -> AppResult<Vec<BiliFeedItem>> {
+        self.bilibili.fetch_rcmd(config, fresh_idx, ps).await
+    }
+
+    /// Fetches Bilibili cursor-paginated watch history.
+    pub async fn bilibili_fetch_history(
+        &self,
+        config: &ProviderConfig,
+        max: i64,
+        view_at: i64,
+        ps: u32,
+    ) -> AppResult<BiliHistoryPage> {
+        self.bilibili
+            .fetch_history(config, max, view_at, ps)
+            .await
+    }
+
+    /// Fetches Bilibili SponsorBlock skip segments (`https://bsb.prts.cc`).
+    pub async fn bilibili_fetch_sponsor_segments(&self, target: &str) -> Vec<BiliSponsorSegment> {
+        self.bilibili.fetch_sponsor_segments(target).await
     }
 
     /// Resolves a Bilibili target with optional quality (`qn`) and CDN selection.

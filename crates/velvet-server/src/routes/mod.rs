@@ -1,6 +1,7 @@
 //! Axum router assembly, middleware layers, and embedded WebUI fallback.
 
 pub mod auth;
+pub mod bili_extras;
 pub mod media;
 pub mod providers;
 pub mod rooms;
@@ -87,6 +88,15 @@ pub fn build_router(state: AppState) -> Router {
         .route("/media/stream", get(media::stream_media))
         .route("/media/remux", get(media::remux_media))
         .route("/media/subtitle", get(media::subtitle_media))
+        .route(
+            "/providers/{id}/bilibili/rcmd",
+            get(bili_extras::bilibili_rcmd),
+        )
+        .route(
+            "/providers/{id}/bilibili/history",
+            get(bili_extras::bilibili_history),
+        )
+        .route("/media/sponsor", get(bili_extras::bilibili_sponsor_segments))
         .route("/media/danmaku", get(media::danmaku_media));
 
     Router::new()

@@ -1,5 +1,3 @@
-import { t } from './i18n.js';
-
 const loadedScripts = new Map();
 
 function loadVendor(src) {
@@ -9,7 +7,7 @@ function loadVendor(src) {
     s.src = src;
     s.async = true;
     s.onload = () => resolve();
-    s.onerror = () => reject(new Error(t('load_vendor_err', { src })));
+    s.onerror = () => reject(new Error(`Failed to load ${src}`));
     document.head.appendChild(s);
   });
   loadedScripts.set(src, p);
@@ -31,13 +29,13 @@ export function detectEngine(media, resolved) {
 }
 
 export function engineLabel(engine, media, resolved) {
-  if (engine === 'hls_js') return t('eng_hls');
-  if (engine === 'mpegts_js') return t('eng_mpegts');
-  if (engine === 'dash_js') return t('eng_dash');
+  if (engine === 'hls_js') return 'hls.js';
+  if (engine === 'mpegts_js') return 'mpegts.js';
+  if (engine === 'dash_js') return 'dash.js';
   const src = (resolved?.url || media?.source || '').toLowerCase();
   const fmt = (resolved?.sniff?.format || media?.sniff?.format || '').toLowerCase();
-  if (src.includes('.mkv') || fmt === 'mkv' || resolved?.remux) return t('eng_remux');
-  return t('eng_native');
+  if (src.includes('.mkv') || fmt === 'mkv' || resolved?.remux) return 'FFmpeg Remux';
+  return 'Native';
 }
 
 export class MediaPlayer {
@@ -113,7 +111,7 @@ export class MediaPlayer {
     for (const sub of subtitles || []) {
       const track = document.createElement('track');
       track.kind = 'subtitles';
-      track.label = sub.label || t('subtitle_default');
+      track.label = sub.label || 'Subtitle';
       track.srclang = sub.language || 'und';
       track.src = sub.url;
       if (sub.is_default) track.default = true;

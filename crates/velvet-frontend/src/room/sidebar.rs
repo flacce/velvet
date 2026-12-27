@@ -12,6 +12,7 @@ use crate::i18n::use_lang;
 use crate::icons::icon;
 use crate::storage::format_time;
 
+use super::bili_feed::BiliFeedPanel;
 use super::state::RoomCtx;
 
 #[component]
@@ -265,6 +266,12 @@ pub fn AddMediaModal(ctx: RoomCtx) -> impl IntoView {
                     <button class="btn icon-btn ghost" type="button" on:click=move |_| ctx.show_add_media.set(false)>{icon("close", true)}</button>
                 </div>
                 <div class="tabs" style="margin-bottom:12px">
+                    <button type="button" class:active=move || mode.get() == "rcmd" on:click=move |_| mode.set("rcmd")>
+                        {move || lang.get().pick("B站推荐", "Recommended")}
+                    </button>
+                    <button type="button" class:active=move || mode.get() == "history" on:click=move |_| mode.set("history")>
+                        {move || lang.get().pick("观看历史", "History")}
+                    </button>
                     <button type="button" class:active=move || mode.get() == "url" on:click=move |_| mode.set("url")>
                         {move || lang.get().pick("直链 / B站", "URL / Bilibili")}
                     </button>
@@ -277,6 +284,14 @@ pub fn AddMediaModal(ctx: RoomCtx) -> impl IntoView {
                         {move || lang.get().pick("浏览片源", "Browse Provider")}
                     </button>
                 </div>
+
+                <Show when=move || mode.get() == "rcmd">
+                    <BiliFeedPanel is_history=false providers=providers on_add=Callback::new(add_and_close) />
+                </Show>
+
+                <Show when=move || mode.get() == "history">
+                    <BiliFeedPanel is_history=true providers=providers on_add=Callback::new(add_and_close) />
+                </Show>
 
                 <Show when=move || mode.get() == "url">
                     <form on:submit=submit_url>

@@ -7,6 +7,7 @@ use velvet_common::models::{
 use velvet_common::ws::WsClientMsg;
 use web_sys::WebSocket;
 
+use crate::api::BiliSponsorSegment;
 use crate::storage::{get_str, set_str, CDN_KEY, QN_KEY};
 
 pub const DM_COLORS: &[&str] = &["#ffffff", "#ff5a64", "#fbbf24", "#34d399", "#60a5fa", "#c084fc"];
@@ -55,11 +56,14 @@ pub struct RoomCtx {
     pub res_label: RwSignal<String>,
     pub hud_text: RwSignal<Option<String>>,
 
-    // Quality / CDN selectors
+    // Quality / CDN selectors & BSB SponsorBlock
     pub qualities: RwSignal<Vec<MediaQualityOption>>,
     pub active_qn: RwSignal<Option<u32>>,
     pub cdns: RwSignal<Vec<MediaCdnOption>>,
     pub active_cdn: RwSignal<Option<String>>,
+    pub sponsor_segments: RwSignal<Vec<BiliSponsorSegment>>,
+    pub skipped_uuids: StoredValue<Vec<String>, LocalStorage>,
+    pub skip_sponsor: RwSignal<bool>,
 
     // Danmaku & Audio
     pub dm_enabled: RwSignal<bool>,
