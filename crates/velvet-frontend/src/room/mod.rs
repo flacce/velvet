@@ -20,12 +20,12 @@ use crate::bridge::{
 use crate::i18n::use_lang;
 use crate::icons::icon;
 use crate::modals::ShortcutsModal;
-use crate::storage::{get_str, now_ms, SKIP_SPONSOR_KEY, THEATER_KEY, VOL_KEY};
+use crate::storage::{format_time, get_str, now_ms, SKIP_SPONSOR_KEY, THEATER_KEY, VOL_KEY};
 
 use self::player::{ComposerBar, PlayerDock};
 use self::sidebar::{AddMediaModal, Sidebar};
 use self::state::{video_el, ChatEntry, RoomCtx};
-use self::ws::{connect_ws, load_media};
+use self::ws::{clear_reconnect_timer, connect_ws, load_media};
 
 #[component]
 pub fn RoomView(
@@ -57,6 +57,11 @@ pub fn RoomView(
         last_revision: RwSignal::new(0),
         drift_secs: RwSignal::new(None),
         ws_handle: StoredValue::new_local(None),
+        ws_disposed: RwSignal::new(false),
+        ws_reconnect_attempt: RwSignal::new(0),
+        ws_ever_connected: RwSignal::new(false),
+        ws_gen: RwSignal::new(0),
+        ws_reconnect_timer: StoredValue::new_local(None),
         suppressing: RwSignal::new(false),
         playing: RwSignal::new(false),
         current_time: RwSignal::new(0.0),
@@ -76,6 +81,7 @@ pub fn RoomView(
         sponsor_segments: RwSignal::new(Vec::new()),
         skipped_uuids: StoredValue::new_local(Vec::new()),
         skip_sponsor: RwSignal::new(get_str(SKIP_SPONSOR_KEY).as_deref() != Some("0")),
+        pending_resume: RwSignal::new(None),
         dm_enabled: RwSignal::new(true),
         dm_opacity: RwSignal::new(0.9),
         dm_color: RwSignal::new("#ffffff".to_string()),
@@ -185,8 +191,10 @@ pub fn RoomView(
                 let _ = w.remove_event_listener_with_callback("keydown", cb.as_ref().unchecked_ref());
             }
         });
-        ctx.ws_handle.with_value(|opt| {
-            if let Some(ws) = opt {
+        ctx.ws_disposed.set(true);
+        clear_reconnect_timer(ctx);
+        ctx.ws_handle.update_value(|opt| {
+            if let Some(ws) = opt.take() {
                 let _ = ws.close();
             }
         });
@@ -333,6 +341,44 @@ pub fn RoomView(
                     <Show when=move || ctx.hud_text.get().is_some()>
                         <div class="stage-hud">{move || ctx.hud_text.get().unwrap_or_default()}</div>
                     </Show>
+                    {
+                        let active_resume = move || {
+                            let (src, pos) = ctx.pending_resume.get()?;
+                            let cur = ctx.current_media.get()?;
+                            (cur.source == src && pos > 10.0).then_some(pos)
+                        };
+                        view! {
+                            <Show when=move || active_resume().is_some()>
+                                <div class="resume-pill">
+                                    <button type="button" class="resume-jump" on:click=move |_| {
+                                        if let Some(pos) = active_resume() {
+                                            if let Some(v) = video_el() {
+                                                v.set_current_time(pos);
+                                            }
+                                            ctx.current_time.set(pos);
+                                            ctx.send_ws(&WsClientMsg::Seek { position_secs: pos });
+                                            ctx.pending_resume.set(None);
+                                            ctx.show_hud(format!(
+                                                "{} {}",
+                                                lang.get_untracked().pick("已跳转至", "Resumed at"),
+                                                format_time(pos)
+                                            ));
+                                        }
+                                    }>
+                                        {move || {
+                                            let t = active_resume().map(format_time).unwrap_or_default();
+                                            format!("{} {t}", lang.get().pick("继续观看", "Resume at"))
+                                        }}
+                                    </button>
+                                    <button type="button" class="resume-dismiss"
+                                            title=move || lang.get().pick("关闭", "Dismiss")
+                                            on:click=move |_| ctx.pending_resume.set(None)>
+                                        {icon("close", true)}
+                                    </button>
+                                </div>
+                            </Show>
+                        }
+                    }
                     <Show when=move || ctx.current_media.get().is_none()>
                         <div class="empty">
                             {icon("film", false)}

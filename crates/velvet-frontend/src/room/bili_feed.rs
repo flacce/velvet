@@ -15,6 +15,7 @@ pub fn BiliFeedPanel(
     is_history: bool,
     providers: RwSignal<Vec<ProviderConfig>>,
     on_add: Callback<AddPlaylistItemRequest>,
+    #[prop(optional)] on_history_progress: Option<Callback<(String, f64)>>,
 ) -> impl IntoView {
     let lang = use_lang();
     let bili_providers = move || {
@@ -159,6 +160,13 @@ pub fn BiliFeedPanel(
                             let owner = it.owner_name.clone().unwrap_or_default();
                             view! {
                                 <li class="click" on:click=move |_| {
+                                    if is_history
+                                        && let Some(cb) = on_history_progress
+                                        && let Some(pos) = req_item.progress_secs
+                                        && pos > 10.0
+                                    {
+                                        cb.run((req_item.bvid.clone(), pos));
+                                    }
                                     on_add.run(AddPlaylistItemRequest {
                                         title: req_item.title.clone(),
                                         kind: MediaKind::Video,

@@ -97,12 +97,45 @@
 .scrub-rail { position: relative; height: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.22); transition: height 0.14s var(--ease); }
 .scrub-wrap:hover .scrub-rail, .scrub-wrap.dragging .scrub-rail { height: 6px; }
 .scrub-buf { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.32); width: 0%; }
-.scrub-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent2)); width: 0%; box-shadow: 0 0 10px rgba(45, 212, 191, 0.55); }
+.scrub-seg {
+  position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 2px;
+  background: rgba(251, 191, 36, 0.65); z-index: 2; pointer-events: auto;
+  transition: opacity 0.14s var(--ease); opacity: 0.85;
+}
+.scrub-seg:hover { opacity: 1; }
+.scrub-seg.sponsor { background: rgba(16, 185, 129, 0.78); }
+.scrub-seg.selfpromo { background: rgba(245, 158, 11, 0.78); }
+.scrub-seg.interaction { background: rgba(192, 132, 252, 0.78); }
+.scrub-seg.intro { background: rgba(34, 211, 238, 0.78); }
+.scrub-seg.outro { background: rgba(96, 165, 250, 0.78); }
+.scrub-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent2)); width: 0%; box-shadow: 0 0 10px rgba(45, 212, 191, 0.55); z-index: 1; }
 .scrub-thumb {
-  position: absolute; top: 50%; left: 0%; width: 13px; height: 13px; border-radius: 50%;
+  position: absolute; top: 50%; left: 0%; width: 13px; height: 13px; border-radius: 50%; z-index: 3;
   background: #fff; box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.42), 0 2px 8px rgba(0, 0, 0, 0.6);
   transform: translate(-50%, -50%) scale(0); transition: transform 0.14s var(--ease);
 }
+
+/* History resume pill */
+.resume-pill {
+  position: absolute; left: 16px; bottom: 72px; z-index: 5;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 4px 6px 4px 12px; border-radius: 999px;
+  background: rgba(12, 14, 22, 0.82); border: 1px solid rgba(45, 212, 191, 0.45);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.resume-jump {
+  background: none; border: none; color: #fff; cursor: pointer;
+  font: 600 12px/1.2 var(--font-mono); padding: 2px 4px;
+}
+.resume-jump:hover { color: var(--accent2); }
+.resume-dismiss {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border: none; border-radius: 50%;
+  background: transparent; color: var(--dim); cursor: pointer; padding: 0;
+}
+.resume-dismiss:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.resume-dismiss .icon { width: 12px; height: 12px; }
 .scrub-wrap:hover .scrub-thumb, .scrub-wrap.dragging .scrub-thumb { transform: translate(-50%, -50%) scale(1); }
 .scrub-tip {
   position: absolute; bottom: 24px; transform: translateX(-50%); pointer-events: none;

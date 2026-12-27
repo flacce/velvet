@@ -1,8 +1,8 @@
 //! Shared application state, error-to-HTTP response mapping, and room lookup helpers.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::Json;
@@ -16,6 +16,57 @@ use velvet_providers::ProviderRegistry;
 use velvet_realtime::RoomHub;
 use velvet_storage::{JwtService, Storage};
 use uuid::Uuid;
+
+/// Lightweight in-memory per-IP sliding-window rate limiter.
+pub struct RateLimiter {
+    max_requests: usize,
+    window: Duration,
+    buckets: Mutex<HashMap<String, VecDeque<Instant>>>,
+}
+
+impl RateLimiter {
+    pub fn new(max_requests: usize, window: Duration) -> Self {
+        Self {
+            max_requests,
+            window,
+            buckets: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Returns `true` if the request is allowed, or `false` when the window limit is exceeded.
+    pub fn check(&self, key: &str) -> bool {
+        let now = Instant::now();
+        let mut buckets = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = buckets.entry(key.to_string()).or_default();
+        while let Some(&front) = entry.front() {
+            if now.duration_since(front) >= self.window {
+                entry.pop_front();
+            } else {
+                break;
+            }
+        }
+        let allowed = if entry.len() >= self.max_requests {
+            false
+        } else {
+            entry.push_back(now);
+            true
+        };
+        if buckets.len() > 1024 {
+            let window = self.window;
+            buckets.retain(|_, q| {
+                while let Some(&front) = q.front() {
+                    if now.duration_since(front) >= window {
+                        q.pop_front();
+                    } else {
+                        break;
+                    }
+                }
+                !q.is_empty()
+            });
+        }
+        allowed
+    }
+}
 
 /// Cached upstream segment target for proxied DASH streams.
 #[derive(Debug, Clone)]
@@ -33,6 +84,7 @@ pub struct AppState {
     pub http_client: reqwest::Client,
     pub started_at: Instant,
     pub allow_registration: Arc<AtomicBool>,
+    pub auth_rate_limiter: Arc<RateLimiter>,
     pub resolve_cache: Cache<String, ResolvedMedia>,
     pub segment_cache: Cache<String, CachedSegmentTarget>,
     pub mpd_cache: Cache<String, String>,
@@ -71,6 +123,7 @@ impl AppState {
             http_client,
             started_at: Instant::now(),
             allow_registration: Arc::new(AtomicBool::new(allow_registration)),
+            auth_rate_limiter: Arc::new(RateLimiter::new(20, Duration::from_secs(60))),
             resolve_cache,
             segment_cache,
             mpd_cache,

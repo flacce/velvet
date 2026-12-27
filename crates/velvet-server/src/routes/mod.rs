@@ -7,14 +7,65 @@ pub mod providers;
 pub mod rooms;
 pub mod ws;
 
+#[cfg(test)]
+mod e2e_tests;
+
 use axum::Router;
 use axum::response::Response;
 use axum::routing::{delete, get, post, put};
-use http::{HeaderMap, Uri};
-use tower_http::cors::CorsLayer;
+use http::{HeaderMap, HeaderValue, Method, Uri, header};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 
 use crate::state::AppState;
+
+/// Builds the CORS layer from `VELVET_CORS_ORIGINS`:
+/// - empty or unset: same-origin (no `Access-Control-Allow-Origin` emitted)
+/// - `*`: allow any origin
+/// - comma-separated list: allow those origins with standard API methods/headers
+pub fn build_cors_layer() -> CorsLayer {
+    let raw = std::env::var("VELVET_CORS_ORIGINS").unwrap_or_default();
+    build_cors_layer_from_value(&raw)
+}
+
+fn build_cors_layer_from_value(raw: &str) -> CorsLayer {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return CorsLayer::new();
+    }
+
+    let methods = [
+        Method::GET,
+        Method::POST,
+        Method::PUT,
+        Method::DELETE,
+        Method::OPTIONS,
+    ];
+    let headers = [header::AUTHORIZATION, header::CONTENT_TYPE];
+
+    if trimmed == "*" {
+        return CorsLayer::new()
+            .allow_origin(Any)
+            .allow_methods(methods)
+            .allow_headers(headers);
+    }
+
+    let origins: Vec<HeaderValue> = trimmed
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| HeaderValue::from_str(s).ok())
+        .collect();
+
+    if origins.is_empty() {
+        return CorsLayer::new();
+    }
+
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins))
+        .allow_methods(methods)
+        .allow_headers(headers)
+}
 
 pub fn build_router(state: AppState) -> Router {
     let api = Router::new()
@@ -104,7 +155,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/ws/rooms/{id}", get(ws::ws_room_handler))
         .fallback(serve_webui_fallback)
         .layer(TraceLayer::new_for_http())
-        .layer(CorsLayer::permissive())
+        .layer(build_cors_layer())
         .with_state(state)
 }
 

@@ -14,7 +14,7 @@ The workspace is organized into 6 backend/shared crates plus a standalone Leptos
 | `velvet-realtime` | `DashMap`-backed `RoomHub`, `RoomChannel` playback state machine with **monotonic `Instant` clock anchor**, **`tokio::sync::watch<PlaybackState>`** decoupling, **zero-copy `Utf8Bytes` WebSocket fan-out**, RTT-aware position projection, and HTTP `206 Partial Content` local/upstream streaming proxy (256 KiB chunks). |
 | `velvet-frontend` | Pure-Rust **Leptos `0.8` CSR (WASM)** frontend (`room/{mod,state,ws,player,sidebar,bili_feed}.rs`) with mobile danmaku toggle, BSB SponsorBlock auto-skip toggle, `revision` guard, NTP min-RTT filter, smooth `±3%` rate-nudge sync, and thin `media_bridge.js` bindings. |
 | `velvet-webui` | Compile-time embedded assets (`velvet-frontend` WASM bundle + `css/` + `vendor/` + thin `js/{audio,danmaku,player}.js` bridges) pre-compressed with Brotli/Gzip, SHA-256 `ETag`, and SPA fallback. |
-| `velvet-server` | Single-binary CLI (`velvet`) wiring Axum `0.8.9`, `moka` resolve/MPD/segment caches, CORS/Trace/JWT middleware, REST + WS routes, and graceful `SIGINT`/`SIGTERM` shutdown. |
+| `velvet-server` | Single-binary CLI (`velvet`) wiring Axum `0.8.9`, `moka` resolve/MPD/segment caches, configurable CORS (`VELVET_CORS_ORIGINS`), per-IP auth rate limiting (`20 req / 60s`), Trace/JWT middleware, REST + WS routes, and graceful `SIGINT`/`SIGTERM` shutdown. |
 
 ## Nightly Rust Features Used
 
@@ -41,6 +41,7 @@ velvet [serve] [OPTIONS]
 | `--admin-password` | `VELVET_ADMIN_PASSWORD` | *(random)* | Initial admin password (auto-generated & logged if unset on empty DB) |
 | `--jwt-secret` | `VELVET_JWT_SECRET` | *(persisted)* | HS256 JWT secret (generated and stored in `app_meta` if omitted) |
 | `--allow-registration` | `VELVET_ALLOW_REGISTRATION` | `false` | Allow public registration via `/api/auth/register` (toggleable at runtime in **账号管理**) |
+| *(env only)* | `VELVET_CORS_ORIGINS` | *(same-origin)* | Allowed CORS origins: empty/unset for same-origin, `*` for any, or comma-separated origin list |
 
 Reset or create an admin/user account via the `admin` subcommand:
 
@@ -51,6 +52,7 @@ velvet admin --db velvet.db --user root --password "new-secret"
 ### Multi-Account & Private Cinema Access
 
 - **Public registration**: **Disabled by default** (`--allow-registration false`). Administrators can toggle it live at any time inside **账号管理** (`GET/PUT /api/admin/settings`, persisted in SQLite `app_meta`).
+- **Auth rate limiting**: `/api/auth/login` and `/api/auth/register` enforce an in-memory per-IP sliding window (`20 req / 60s`, returning HTTP `429` with `RATE_LIMITED`). Client IP resolves from `X-Forwarded-For`, `X-Real-IP`, or socket `ConnectInfo`.
 - **Self-service password change**: Logged-in users can click their username in the top bar to change their password (`POST /api/auth/password`).
 - **Admin account management**: Administrators see **账号管理** in the top bar to list, create, ban/unban, promote/demote, reset passwords, and delete accounts (`GET/POST /api/admin/users`, `PUT/DELETE /api/admin/users/{id}`). The last active administrator cannot be deleted, banned, or demoted.
 

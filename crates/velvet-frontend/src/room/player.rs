@@ -81,6 +81,49 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
             <div class="scrub-wrap" id="r-scrub" on:click=on_scrub>
                 <div class="scrub-rail">
                     <div class="scrub-buf" style:width=pct_buf></div>
+                    <For
+                        each=move || {
+                            let d = ctx.duration.get();
+                            if d > 0.0 {
+                                ctx.sponsor_segments.get()
+                            } else {
+                                Vec::new()
+                            }
+                        }
+                        key=|s| s.uuid.clone()
+                        children=move |seg| {
+                            let d = ctx.duration.get();
+                            let left = if d > 0.0 { (seg.start_secs / d * 100.0).clamp(0.0, 100.0) } else { 0.0 };
+                            let right = if d > 0.0 { (seg.end_secs / d * 100.0).clamp(left, 100.0) } else { left };
+                            let width = (right - left).min(100.0 - left);
+                            let cls = match seg.category.as_str() {
+                                "sponsor" => "scrub-seg sponsor",
+                                "selfpromo" => "scrub-seg selfpromo",
+                                "interaction" => "scrub-seg interaction",
+                                "intro" => "scrub-seg intro",
+                                "outro" => "scrub-seg outro",
+                                _ => "scrub-seg",
+                            };
+                            let cat_label = match seg.category.as_str() {
+                                "sponsor" => "赞助广告",
+                                "selfpromo" => "恰饭/推广",
+                                "interaction" => "三连提醒",
+                                "intro" => "片头",
+                                "outro" => "片尾",
+                                other => other,
+                            };
+                            let tip = format!(
+                                "{cat_label} ({} - {})",
+                                format_time(seg.start_secs),
+                                format_time(seg.end_secs)
+                            );
+                            view! {
+                                <div class=cls
+                                     style=format!("left:{left:.2}%;width:{width:.2}%")
+                                     title=tip></div>
+                            }
+                        }
+                    />
                     <div class="scrub-fill" style:width=pct_play></div>
                     <div class="scrub-thumb" style:left=pct_play></div>
                 </div>

@@ -1,8 +1,11 @@
 //! Health, server info, authentication, and admin user management REST handlers.
 
+use std::net::SocketAddr;
+
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Path, State};
 use http::StatusCode;
+use http::request::Parts;
 use velvet_common::{
     APP_NAME, APP_VERSION, AdminCreateUserRequest, AdminSettingsRequest, AdminSettingsResponse,
     AdminUpdateUserRequest, AppError, AuthResponse, ChangePasswordRequest, HealthResponse,
@@ -48,10 +51,51 @@ pub async fn info(State(state): State<AppState>) -> ApiResult<Json<ServerInfoRes
     }))
 }
 
+/// Best-effort client IP extractor supporting proxy headers and optional `ConnectInfo`.
+pub struct ClientIp(pub String);
+
+impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let forwarded = parts
+            .headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(',').next())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let ip = forwarded
+            .or_else(|| {
+                parts
+                    .headers
+                    .get("x-real-ip")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .map(str::to_string)
+            .or_else(|| {
+                parts
+                    .extensions
+                    .get::<ConnectInfo<SocketAddr>>()
+                    .map(|ci| ci.0.ip().to_string())
+            })
+            .unwrap_or_else(|| "unknown".to_string());
+
+        Ok(Self(ip))
+    }
+}
+
 pub async fn login(
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
     Json(req): Json<LoginRequest>,
 ) -> ApiResult<Json<AuthResponse>> {
+    if !state.auth_rate_limiter.check(&client_ip) {
+        return Err(AppError::RateLimited("请求过于频繁，请稍后再试".to_string()).into());
+    }
     let user = state
         .storage
         .find_user_by_username(&req.username)
@@ -76,8 +120,12 @@ pub async fn login(
 
 pub async fn register(
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
     Json(req): Json<RegisterRequest>,
 ) -> ApiResult<(StatusCode, Json<AuthResponse>)> {
+    if !state.auth_rate_limiter.check(&client_ip) {
+        return Err(AppError::RateLimited("请求过于频繁，请稍后再试".to_string()).into());
+    }
     if !state.registration_allowed() {
         return Err(
             AppError::Forbidden("当前未开放公开注册，请联系管理员创建账号".to_string()).into(),

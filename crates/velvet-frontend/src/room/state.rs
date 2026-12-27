@@ -41,6 +41,11 @@ pub struct RoomCtx {
     pub last_revision: RwSignal<u64>,
     pub drift_secs: RwSignal<Option<f64>>,
     pub ws_handle: StoredValue<Option<WebSocket>, LocalStorage>,
+    pub ws_disposed: RwSignal<bool>,
+    pub ws_reconnect_attempt: RwSignal<u32>,
+    pub ws_ever_connected: RwSignal<bool>,
+    pub ws_gen: RwSignal<u64>,
+    pub ws_reconnect_timer: StoredValue<Option<TimeoutHandle>, LocalStorage>,
     pub suppressing: RwSignal<bool>,
 
     // Player UI state
@@ -64,6 +69,7 @@ pub struct RoomCtx {
     pub sponsor_segments: RwSignal<Vec<BiliSponsorSegment>>,
     pub skipped_uuids: StoredValue<Vec<String>, LocalStorage>,
     pub skip_sponsor: RwSignal<bool>,
+    pub pending_resume: RwSignal<Option<(String, f64)>>,
 
     // Danmaku & Audio
     pub dm_enabled: RwSignal<bool>,

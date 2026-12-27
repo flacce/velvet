@@ -290,7 +290,14 @@ pub fn AddMediaModal(ctx: RoomCtx) -> impl IntoView {
                 </Show>
 
                 <Show when=move || mode.get() == "history">
-                    <BiliFeedPanel is_history=true providers=providers on_add=Callback::new(add_and_close) />
+                    <BiliFeedPanel
+                        is_history=true
+                        providers=providers
+                        on_add=Callback::new(add_and_close)
+                        on_history_progress=Callback::new(move |(bvid, pos)| {
+                            ctx.pending_resume.set(Some((bvid, pos)));
+                        })
+                    />
                 </Show>
 
                 <Show when=move || mode.get() == "url">

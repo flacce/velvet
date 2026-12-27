@@ -165,6 +165,18 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
 }
 
 pub fn connect_ws(ctx: RoomCtx, lang: RwSignal<Lang>) {
+    if ctx.ws_disposed.get_untracked() {
+        return;
+    }
+    let conn_gen = ctx.ws_gen.get_untracked().wrapping_add(1);
+    ctx.ws_gen.set(conn_gen);
+    clear_reconnect_timer(ctx);
+    ctx.ws_handle.update_value(|opt| {
+        if let Some(old) = opt.take() {
+            let _ = old.close();
+        }
+    });
+
     let room_id = ctx.room_id.get_untracked();
     let url = ws_url_for_room(&room_id);
     if url.is_empty() {
@@ -174,26 +186,42 @@ pub fn connect_ws(ctx: RoomCtx, lang: RwSignal<Lang>) {
 
     let Ok(ws) = WebSocket::new(&url) else {
         ctx.ws_connected.set(false);
-        ctx.ws_label.set(lang.get_untracked().pick("连接失败", "Failed").to_string());
+        schedule_reconnect(ctx, lang);
         return;
     };
 
     let on_open = Closure::<dyn FnMut()>::new(move || {
+        if ctx.ws_disposed.get_untracked() || ctx.ws_gen.get_untracked() != conn_gen {
+            return;
+        }
+        let is_reconnect = ctx.ws_ever_connected.get_untracked();
+        ctx.ws_ever_connected.set(true);
+        ctx.ws_reconnect_attempt.set(0);
+        clear_reconnect_timer(ctx);
         ctx.ws_connected.set(true);
         ctx.ws_label.set(lang.get_untracked().pick("已连接", "Live").to_string());
         ctx.send_ws(&WsClientMsg::Ping { client_time_ms: now_ms() });
+        if is_reconnect {
+            ctx.send_ws(&WsClientMsg::RequestState);
+        }
     });
     ws.set_onopen(Some(on_open.as_ref().unchecked_ref()));
     on_open.forget();
 
     let on_close = Closure::<dyn FnMut()>::new(move || {
+        if ctx.ws_disposed.get_untracked() || ctx.ws_gen.get_untracked() != conn_gen {
+            return;
+        }
         ctx.ws_connected.set(false);
-        ctx.ws_label.set(lang.get_untracked().pick("已断开", "Offline").to_string());
+        schedule_reconnect(ctx, lang);
     });
     ws.set_onclose(Some(on_close.as_ref().unchecked_ref()));
     on_close.forget();
 
     let on_msg = Closure::<dyn FnMut(MessageEvent)>::new(move |ev: MessageEvent| {
+        if ctx.ws_disposed.get_untracked() || ctx.ws_gen.get_untracked() != conn_gen {
+            return;
+        }
         let Some(txt) = ev.data().as_string() else {
             return;
         };
@@ -206,6 +234,39 @@ pub fn connect_ws(ctx: RoomCtx, lang: RwSignal<Lang>) {
     on_msg.forget();
 
     ctx.ws_handle.set_value(Some(ws));
+}
+
+pub fn clear_reconnect_timer(ctx: RoomCtx) {
+    ctx.ws_reconnect_timer.update_value(|opt| {
+        if let Some(h) = opt.take() {
+            h.clear();
+        }
+    });
+}
+
+fn schedule_reconnect(ctx: RoomCtx, lang: RwSignal<Lang>) {
+    if ctx.ws_disposed.get_untracked() {
+        return;
+    }
+    clear_reconnect_timer(ctx);
+    let attempt = ctx.ws_reconnect_attempt.get_untracked();
+    let delay_secs = (1u64 << attempt.min(4)).min(15);
+    ctx.ws_reconnect_attempt.set(attempt.saturating_add(1));
+    ctx.ws_label.set(format!(
+        "{} ({delay_secs}s)",
+        lang.get_untracked().pick("重连中", "Reconnecting")
+    ));
+    if let Ok(handle) = set_timeout_with_handle(
+        move || {
+            ctx.ws_reconnect_timer.set_value(None);
+            if !ctx.ws_disposed.get_untracked() {
+                connect_ws(ctx, lang);
+            }
+        },
+        std::time::Duration::from_secs(delay_secs),
+    ) {
+        ctx.ws_reconnect_timer.set_value(Some(handle));
+    }
 }
 
 fn handle_server_msg(ctx: RoomCtx, msg: WsServerMsg) {
