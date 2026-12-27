@@ -1,0 +1,264 @@
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use velvet_common::models::{PlaybackState, RoomMember};
+use velvet_common::ws::{WsClientMsg, WsServerMsg};
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::JsCast;
+use web_sys::{MessageEvent, WebSocket};
+
+use crate::api;
+use crate::bridge::{bridge_attach, bridge_danmaku_load, bridge_danmaku_push_live, bridge_detach};
+use crate::i18n::Lang;
+use crate::storage::{get_token, now_ms, ws_url_for_room};
+
+use super::state::{engine_hint_str, now_hhmm, video_el, with_suppress, ChatEntry, RoomCtx};
+
+pub fn apply_state_to_video(ctx: RoomCtx, st: &PlaybackState) {
+    let Some(v) = video_el() else {
+        return;
+    };
+    let server_now = now_ms() + ctx.clock_offset_ms.get_untracked();
+    let expected = st.projected_position(server_now);
+    let drift = v.current_time() - expected;
+    ctx.drift_secs.set(Some(drift));
+    ctx.playback_state.set(st.clone());
+
+    let threshold = ctx
+        .room
+        .get_untracked()
+        .map(|r| r.settings.sync_drift_threshold_secs)
+        .unwrap_or(1.5);
+
+    with_suppress(ctx, || {
+        if (v.playback_rate() - st.playback_rate).abs() > 0.01 {
+            v.set_playback_rate(st.playback_rate);
+            ctx.rate.set(st.playback_rate);
+        }
+        if drift.abs() > threshold && expected.is_finite() {
+            v.set_current_time(expected);
+            ctx.current_time.set(expected);
+        }
+        if st.playing && v.paused() {
+            let _ = v.play();
+            ctx.playing.set(true);
+        } else if !st.playing && !v.paused() {
+            let _ = v.pause();
+            ctx.playing.set(false);
+        }
+    });
+}
+
+pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>, keep_pos: Option<f64>) {
+    let Some(m) = media else {
+        ctx.current_media.set(None);
+        ctx.qualities.set(Vec::new());
+        ctx.cdns.set(Vec::new());
+        ctx.res_label.set(String::new());
+        bridge_detach();
+        return;
+    };
+    ctx.current_media.set(Some(m.clone()));
+
+    let qn = ctx.preferred_qn();
+    let cdn = ctx.preferred_cdn();
+    let room_id = ctx.room_id.get_untracked();
+
+    spawn_local(async move {
+        let req = velvet_common::dto::ResolveMediaRequest {
+            provider_id: m.provider_id,
+            provider_kind: Some(m.provider_kind),
+            target: m.source.clone(),
+            quality: qn,
+            cdn,
+        };
+        match api::resolve_media(&req).await {
+            Ok(resp) => {
+                let r = resp.resolved;
+                let stream_url = if r.use_proxy {
+                    let token = js_sys::encode_uri_component(&get_token());
+                    let t = js_sys::encode_uri_component(&m.source);
+                    let mut u = format!(
+                        "/api/media/stream?target={t}&provider_kind={}&token={token}",
+                        m.provider_kind.as_str()
+                    );
+                    if let Some(pid) = m.provider_id {
+                        u.push_str(&format!("&provider_id={pid}"));
+                    }
+                    if let Some(q) = r.active_quality {
+                        u.push_str(&format!("&quality={q}"));
+                    }
+                    if let Some(c) = r.active_cdn.as_deref() {
+                        u.push_str(&format!("&cdn={}", js_sys::encode_uri_component(c)));
+                    }
+                    u
+                } else {
+                    r.url.clone().unwrap_or_else(|| m.source.clone())
+                };
+                let hint = engine_hint_str(r.engine_hint);
+                ctx.engine_hint.set(hint.to_string());
+                ctx.qualities.set(r.qualities);
+                ctx.active_qn.set(r.active_quality);
+                ctx.cdns.set(r.cdns);
+                ctx.active_cdn.set(r.active_cdn);
+
+                let subs_json = serde_json::to_string(&r.subtitles).unwrap_or_else(|_| "[]".to_string());
+                bridge_attach(&stream_url, hint, &subs_json).await;
+
+                if let Some(pos) = keep_pos
+                    && let Some(v) = video_el()
+                {
+                    v.set_current_time(pos);
+                }
+            }
+            Err(e) => ctx.toast.run((e, true)),
+        }
+
+        // Load room + provider danmaku
+        let mut all_dm = Vec::new();
+        if let Ok(list) = api::list_danmaku(&room_id, Some(m.id)).await {
+            all_dm.extend(list.items);
+        }
+        if let Ok(ext) = api::fetch_media_danmaku(m.provider_id, m.provider_kind, &m.source).await {
+            all_dm.extend(ext.items);
+        }
+        if let Ok(json) = serde_json::to_string(&all_dm) {
+            bridge_danmaku_load(&json);
+        }
+    });
+}
+
+pub fn connect_ws(ctx: RoomCtx, lang: RwSignal<Lang>) {
+    let room_id = ctx.room_id.get_untracked();
+    let url = ws_url_for_room(&room_id);
+    if url.is_empty() {
+        return;
+    }
+    ctx.ws_label.set(lang.get_untracked().pick("连接中…", "Connecting…").to_string());
+
+    let Ok(ws) = WebSocket::new(&url) else {
+        ctx.ws_connected.set(false);
+        ctx.ws_label.set(lang.get_untracked().pick("连接失败", "Failed").to_string());
+        return;
+    };
+
+    let on_open = Closure::<dyn FnMut()>::new(move || {
+        ctx.ws_connected.set(true);
+        ctx.ws_label.set(lang.get_untracked().pick("已连接", "Live").to_string());
+        ctx.send_ws(&WsClientMsg::Ping { client_time_ms: now_ms() });
+    });
+    ws.set_onopen(Some(on_open.as_ref().unchecked_ref()));
+    on_open.forget();
+
+    let on_close = Closure::<dyn FnMut()>::new(move || {
+        ctx.ws_connected.set(false);
+        ctx.ws_label.set(lang.get_untracked().pick("已断开", "Offline").to_string());
+    });
+    ws.set_onclose(Some(on_close.as_ref().unchecked_ref()));
+    on_close.forget();
+
+    let on_msg = Closure::<dyn FnMut(MessageEvent)>::new(move |ev: MessageEvent| {
+        let Some(txt) = ev.data().as_string() else {
+            return;
+        };
+        let Ok(msg) = serde_json::from_str::<WsServerMsg>(&txt) else {
+            return;
+        };
+        handle_server_msg(ctx, msg);
+    });
+    ws.set_onmessage(Some(on_msg.as_ref().unchecked_ref()));
+    on_msg.forget();
+
+    ctx.ws_handle.set_value(Some(ws));
+}
+
+fn handle_server_msg(ctx: RoomCtx, msg: WsServerMsg) {
+    match msg {
+        WsServerMsg::Pong {
+            client_time_ms,
+            server_time_ms,
+        } => {
+            let rtt = (now_ms() - client_time_ms).max(0);
+            ctx.rtt_ms.set(Some(rtt));
+            ctx.clock_offset_ms.set(server_time_ms + rtt / 2 - now_ms());
+        }
+        WsServerMsg::Welcome {
+            session_id,
+            members,
+            state,
+            server_time_ms,
+            ..
+        } => {
+            ctx.my_session_id.set(Some(session_id));
+            ctx.members.set(members);
+            ctx.clock_offset_ms.set(server_time_ms - now_ms());
+            if let Some(m) = state.media.clone() {
+                load_media(ctx, Some(m), Some(state.position_secs));
+            }
+            apply_state_to_video(ctx, &state);
+        }
+        WsServerMsg::StateSync {
+            state,
+            server_time_ms,
+            ..
+        } => {
+            ctx.clock_offset_ms.set(server_time_ms - now_ms());
+            apply_state_to_video(ctx, &state);
+        }
+        WsServerMsg::MemberJoined { member } => {
+            upsert_member(ctx, member);
+        }
+        WsServerMsg::MemberUpdated { member } => {
+            upsert_member(ctx, member);
+        }
+        WsServerMsg::MemberLeft { session_id, .. } => {
+            ctx.members.update(|list| list.retain(|m| m.session_id != session_id));
+        }
+        WsServerMsg::Chat {
+            id,
+            sender_name,
+            text,
+            ..
+        } => {
+            ctx.chat.update(|list| {
+                list.push(ChatEntry {
+                    id,
+                    sender_name,
+                    text,
+                    time_label: now_hhmm(),
+                });
+            });
+        }
+        WsServerMsg::Danmaku { item } => {
+            if let Ok(json) = serde_json::to_string(&item) {
+                bridge_danmaku_push_live(&json);
+            }
+        }
+        WsServerMsg::MediaChanged { media, state, .. } => {
+            load_media(ctx, media, None);
+            apply_state_to_video(ctx, &state);
+        }
+        WsServerMsg::HostChanged {
+            new_host_session_id,
+            ..
+        } => {
+            ctx.members.update(|list| {
+                for m in list.iter_mut() {
+                    m.is_host = m.session_id == new_host_session_id;
+                }
+            });
+        }
+        WsServerMsg::Error { message, .. } => {
+            ctx.toast.run((message, true));
+        }
+    }
+}
+
+fn upsert_member(ctx: RoomCtx, member: RoomMember) {
+    ctx.members.update(|list| {
+        if let Some(pos) = list.iter().position(|m| m.session_id == member.session_id) {
+            list[pos] = member;
+        } else {
+            list.push(member);
+        }
+    });
+}

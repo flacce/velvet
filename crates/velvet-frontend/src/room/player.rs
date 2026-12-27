@@ -1,0 +1,274 @@
+use leptos::prelude::*;
+use velvet_common::models::DanmakuMode;
+use velvet_common::ws::WsClientMsg;
+use wasm_bindgen::JsCast;
+
+use crate::bridge::{
+    bridge_audio_reset, bridge_audio_set_gain, bridge_audio_set_loudness,
+    bridge_danmaku_set_enabled, bridge_danmaku_set_opacity,
+};
+use crate::i18n::use_lang;
+use crate::icons::icon;
+use crate::storage::{format_time, set_str, THEATER_KEY, VOL_KEY};
+
+use super::state::{video_el, RoomCtx, DM_COLORS, PLAYBACK_RATES};
+
+#[component]
+pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
+    let lang = use_lang();
+
+    let toggle_play = move |_| {
+        let Some(v) = video_el() else { return; };
+        let pos = v.current_time();
+        if v.paused() {
+            ctx.send_ws(&WsClientMsg::Play { position_secs: Some(pos) });
+            let _ = v.play();
+            ctx.show_hud(lang.get_untracked().pick("▶ 播放", "▶ Play").to_string());
+        } else {
+            ctx.send_ws(&WsClientMsg::Pause { position_secs: Some(pos) });
+            let _ = v.pause();
+            ctx.show_hud(lang.get_untracked().pick("⏸ 暂停", "⏸ Pause").to_string());
+        }
+    };
+
+    let seek_delta = move |delta: f64| {
+        let Some(v) = video_el() else { return; };
+        let dur = ctx.duration.get_untracked();
+        let next = (v.current_time() + delta).clamp(0.0, if dur > 0.0 { dur } else { f64::MAX });
+        v.set_current_time(next);
+        ctx.current_time.set(next);
+        ctx.send_ws(&WsClientMsg::Seek { position_secs: next });
+        ctx.show_hud(format!("{}{:.0}s", if delta >= 0.0 { "+" } else { "" }, delta));
+    };
+
+    let on_scrub = move |ev: leptos::ev::MouseEvent| {
+        let dur = ctx.duration.get_untracked();
+        if dur <= 0.0 {
+            return;
+        }
+        let Some(target) = ev.current_target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else {
+            return;
+        };
+        let rect = target.get_bounding_client_rect();
+        let pct = ((ev.client_x() as f64 - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
+        let pos = pct * dur;
+        if let Some(v) = video_el() {
+            v.set_current_time(pos);
+        }
+        ctx.current_time.set(pos);
+        ctx.send_ws(&WsClientMsg::Seek { position_secs: pos });
+    };
+
+    let pct_play = move || {
+        let d = ctx.duration.get();
+        if d > 0.0 {
+            format!("{:.2}%", (ctx.current_time.get() / d * 100.0).clamp(0.0, 100.0))
+        } else {
+            "0%".to_string()
+        }
+    };
+    let pct_buf = move || {
+        let d = ctx.duration.get();
+        if d > 0.0 {
+            format!("{:.2}%", (ctx.buffered_end.get() / d * 100.0).clamp(0.0, 100.0))
+        } else {
+            "0%".to_string()
+        }
+    };
+
+    view! {
+        <div class="player-dock" id="r-dock">
+            <div class="scrub-wrap" id="r-scrub" on:click=on_scrub>
+                <div class="scrub-rail">
+                    <div class="scrub-buf" style:width=pct_buf></div>
+                    <div class="scrub-fill" style:width=pct_play></div>
+                    <div class="scrub-thumb" style:left=pct_play></div>
+                </div>
+            </div>
+            <div class="dock-row">
+                <div class="dock-group">
+                    <button class="dock-btn" type="button" on:click=toggle_play
+                            title=move || lang.get().pick("播放 / 暂停", "Play / Pause")>
+                        {move || if ctx.playing.get() { icon("pause", true).into_any() } else { icon("play", true).into_any() }}
+                    </button>
+                    <button class="dock-btn" type="button" on:click=move |_| seek_delta(-10.0)
+                            title=move || lang.get().pick("快退 10 秒", "Back 10s")>
+                        {icon("rewind", true)}
+                    </button>
+                    <button class="dock-btn" type="button" on:click=move |_| seek_delta(10.0)
+                            title=move || lang.get().pick("快进 10 秒", "Forward 10s")>
+                        {icon("forward", true)}
+                    </button>
+                    <div class="vol-wrap">
+                        <button class="dock-btn" type="button" on:click=move |_| {
+                            let next = !ctx.muted.get_untracked();
+                            ctx.muted.set(next);
+                            if let Some(v) = video_el() {
+                                v.set_muted(next);
+                            }
+                        }>
+                            {move || if ctx.muted.get() || ctx.volume.get() == 0.0 { icon("mute", true).into_any() } else { icon("volume", true).into_any() }}
+                        </button>
+                        <input class="vol-slider" type="range" min="0" max="1" step="0.02"
+                               prop:value=move || format!("{:.2}", ctx.volume.get())
+                               on:input=move |ev| {
+                                   if let Ok(val) = event_target_value(&ev).parse::<f64>() {
+                                       ctx.volume.set(val);
+                                       ctx.muted.set(val == 0.0);
+                                       set_str(VOL_KEY, &format!("{val:.2}"));
+                                       if let Some(v) = video_el() {
+                                           v.set_volume(val);
+                                           v.set_muted(val == 0.0);
+                                       }
+                                   }
+                               } />
+                    </div>
+                    <span class="time-readout">
+                        <b>{move || format_time(ctx.current_time.get())}</b>
+                        <span class="sep">"/"</span>
+                        <span>{move || format_time(ctx.duration.get())}</span>
+                    </span>
+                </div>
+
+                <div class="dock-group">
+                    <select class="dock-select" prop:value=move || format!("{}", ctx.rate.get())
+                            on:change=move |ev| {
+                                if let Ok(r) = event_target_value(&ev).parse::<f64>() {
+                                    ctx.rate.set(r);
+                                    if let Some(v) = video_el() {
+                                        v.set_playback_rate(r);
+                                    }
+                                    ctx.send_ws(&WsClientMsg::SetRate { playback_rate: r });
+                                }
+                            }>
+                        {PLAYBACK_RATES.iter().map(|&r| view! {
+                            <option value=format!("{r}")>{format!("{r}×")}</option>
+                        }).collect_view()}
+                    </select>
+                    <button class="dock-btn" type="button"
+                            title=move || lang.get().pick("剧场模式", "Theater Mode")
+                            on:click=move |_| {
+                                let next = !ctx.theater.get_untracked();
+                                ctx.theater.set(next);
+                                set_str(THEATER_KEY, if next { "1" } else { "0" });
+                            }>
+                        {icon("theater", true)}
+                    </button>
+                    <button class="dock-btn" type="button"
+                            title=move || lang.get().pick("全屏", "Fullscreen")
+                            on:click=move |_| {
+                                let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return; };
+                                if doc.fullscreen_element().is_some() {
+                                    doc.exit_fullscreen();
+                                } else if let Some(stage) = doc.get_element_by_id("r-stage") {
+                                    let _ = stage.request_fullscreen();
+                                }
+                            }>
+                        {icon("fullscreen", true)}
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+#[component]
+pub fn ComposerBar(ctx: RoomCtx) -> impl IntoView {
+    let lang = use_lang();
+    let dm_input = RwSignal::new(String::new());
+
+    let send_dm = move || {
+        let text = dm_input.get_untracked().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let time_secs = video_el().map(|v| v.current_time()).unwrap_or(0.0);
+        ctx.send_ws(&WsClientMsg::Danmaku {
+            text,
+            time_secs,
+            mode: DanmakuMode::Scroll,
+            color: ctx.dm_color.get_untracked(),
+        });
+        dm_input.set(String::new());
+    };
+
+    view! {
+        <div class="card composer-bar">
+            <div class="ctrl-row">
+                <label class="switch">
+                    <input type="checkbox" prop:checked=move || ctx.dm_enabled.get()
+                           on:change=move |ev| {
+                               let on = event_target_checked(&ev);
+                               ctx.dm_enabled.set(on);
+                               bridge_danmaku_set_enabled(on);
+                           } />
+                    <span class="track"></span>
+                    <span>{move || lang.get().pick("弹幕", "Danmaku")}</span>
+                </label>
+                <input class="op-slider" type="range" min="0.1" max="1" step="0.1"
+                       prop:value=move || format!("{:.1}", ctx.dm_opacity.get())
+                       on:input=move |ev| {
+                           if let Ok(op) = event_target_value(&ev).parse::<f64>() {
+                               ctx.dm_opacity.set(op);
+                               bridge_danmaku_set_opacity(op);
+                           }
+                       } />
+                <div class="swatches">
+                    {DM_COLORS.iter().map(|&c| view! {
+                        <button type="button" class="swatch"
+                                class:active=move || ctx.dm_color.get() == c
+                                style=format!("background:{c}")
+                                on:click=move |_| ctx.dm_color.set(c.to_string())></button>
+                    }).collect_view()}
+                </div>
+                <input class="grow" id="dm-input" autocomplete="off"
+                       placeholder=move || lang.get().pick("发一条弹幕…", "Send a danmaku…")
+                       prop:value=move || dm_input.get()
+                       on:input=move |ev| dm_input.set(event_target_value(&ev))
+                       on:keydown=move |ev| {
+                           if ev.key() == "Enter" {
+                               ev.prevent_default();
+                               send_dm();
+                           }
+                       } />
+                <button class="btn sm primary" type="button" on:click=move |_| send_dm()>
+                    {icon("send", true)}
+                    <span>{move || lang.get().pick("发送", "Send")}</span>
+                </button>
+                <button class="btn sm outline" type="button" on:click=move |_| ctx.audio_open.update(|v| *v = !*v)>
+                    {icon("sliders", true)}
+                    <span>{move || lang.get().pick("音效", "Audio")}</span>
+                </button>
+            </div>
+            <div class="audio-panel" hidden=move || !ctx.audio_open.get()>
+                <span class="audio-label">{icon("volume", true)}<span>{move || lang.get().pick("音量增益", "Audio Gain")}</span></span>
+                <input class="gain-slider" type="range" min="0" max="300"
+                       prop:value=move || format!("{:.0}", ctx.audio_gain.get())
+                       on:input=move |ev| {
+                           if let Ok(pct) = event_target_value(&ev).parse::<f64>() {
+                               ctx.audio_gain.set(pct);
+                               bridge_audio_set_gain(pct);
+                           }
+                       } />
+                <span class={move || if ctx.audio_gain.get() > 100.0 { "pct boost" } else { "pct" }}>
+                    {move || format!("{:.0}%", ctx.audio_gain.get())}
+                </span>
+                <button class="btn sm outline" type="button" on:click=move |_| {
+                    bridge_audio_reset();
+                    ctx.audio_gain.set(100.0);
+                    ctx.audio_loudness.set(false);
+                }>"100%"</button>
+                <label class="switch">
+                    <input type="checkbox" prop:checked=move || ctx.audio_loudness.get()
+                           on:change=move |ev| {
+                               let on = event_target_checked(&ev);
+                               ctx.audio_loudness.set(on);
+                               bridge_audio_set_loudness(on);
+                           } />
+                    <span class="track"></span>
+                    <span>{move || lang.get().pick("响度均衡", "Loudness")}</span>
+                </label>
+            </div>
+        </div>
+    }
+}

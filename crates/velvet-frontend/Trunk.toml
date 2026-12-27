@@ -1,0 +1,9 @@
+[build]
+target = "index.html"
+dist = "dist"
+public_url = "/"
+release = true
+filehash = true
+
+[tools]
+wasm_bindgen = "0.2.131"

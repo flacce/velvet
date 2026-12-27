@@ -1,4 +1,6 @@
 /target
+/crates/velvet-frontend/target
+/crates/velvet-frontend/dist
 *.db
 *.db-shm
 *.db-wal

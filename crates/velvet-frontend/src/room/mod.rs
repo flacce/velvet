@@ -1,0 +1,332 @@
+mod player;
+mod sidebar;
+mod state;
+mod ws;
+
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use uuid::Uuid;
+use velvet_common::models::{PlaybackState, Room, RoomMember};
+use velvet_common::ws::WsClientMsg;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::JsCast;
+
+use crate::api;
+use crate::bridge::{
+    bridge_audio_get_gain, bridge_audio_get_loudness, bridge_danmaku_get_enabled,
+    bridge_danmaku_get_opacity, bridge_destroy, bridge_init,
+};
+use crate::i18n::use_lang;
+use crate::icons::icon;
+use crate::modals::ShortcutsModal;
+use crate::storage::{get_str, now_ms, THEATER_KEY, VOL_KEY};
+
+use self::player::{ComposerBar, PlayerDock};
+use self::sidebar::{AddMediaModal, Sidebar};
+use self::state::{video_el, ChatEntry, RoomCtx};
+use self::ws::{connect_ws, load_media};
+
+#[component]
+pub fn RoomView(
+    room_key: String,
+    toast: Callback<(String, bool)>,
+    on_leave: Callback<()>,
+) -> impl IntoView {
+    let lang = use_lang();
+    let initial_vol = get_str(VOL_KEY)
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(1.0)
+        .clamp(0.0, 1.0);
+    let initial_theater = get_str(THEATER_KEY).as_deref() == Some("1");
+
+    let ctx = RoomCtx {
+        room_id: RwSignal::new(room_key.clone()),
+        room: RwSignal::new(None::<Room>),
+        my_session_id: RwSignal::new(None::<Uuid>),
+        members: RwSignal::new(Vec::<RoomMember>::new()),
+        playlist: RwSignal::new(Vec::new()),
+        chat: RwSignal::new(Vec::<ChatEntry>::new()),
+        current_media: RwSignal::new(None),
+        playback_state: RwSignal::new(PlaybackState::default()),
+        ws_connected: RwSignal::new(false),
+        ws_label: RwSignal::new(lang.get_untracked().pick("连接中…", "Connecting…").to_string()),
+        rtt_ms: RwSignal::new(None),
+        clock_offset_ms: RwSignal::new(0),
+        drift_secs: RwSignal::new(None),
+        ws_handle: StoredValue::new_local(None),
+        suppressing: RwSignal::new(false),
+        playing: RwSignal::new(false),
+        current_time: RwSignal::new(0.0),
+        duration: RwSignal::new(0.0),
+        buffered_end: RwSignal::new(0.0),
+        volume: RwSignal::new(initial_vol),
+        muted: RwSignal::new(false),
+        rate: RwSignal::new(1.0),
+        theater: RwSignal::new(initial_theater),
+        engine_hint: RwSignal::new("native".to_string()),
+        res_label: RwSignal::new(String::new()),
+        hud_text: RwSignal::new(None),
+        qualities: RwSignal::new(Vec::new()),
+        active_qn: RwSignal::new(None),
+        cdns: RwSignal::new(Vec::new()),
+        active_cdn: RwSignal::new(None),
+        dm_enabled: RwSignal::new(true),
+        dm_opacity: RwSignal::new(0.9),
+        dm_color: RwSignal::new("#ffffff".to_string()),
+        audio_open: RwSignal::new(false),
+        audio_gain: RwSignal::new(100.0),
+        audio_loudness: RwSignal::new(false),
+        active_tab: RwSignal::new("chat"),
+        show_add_media: RwSignal::new(false),
+        show_shortcuts: RwSignal::new(false),
+        toast,
+    };
+
+    // Bootstrap room details, bridge, and WS
+    spawn_local(async move {
+        match api::get_room(&room_key).await {
+            Ok(detail) => {
+                ctx.room_id.set(detail.room.id.to_string());
+                ctx.room.set(Some(detail.room));
+                ctx.playlist.set(detail.playlist);
+                ctx.members.set(detail.members);
+                ctx.playback_state.set(detail.state);
+                connect_ws(ctx, lang);
+            }
+            Err(e) => {
+                toast.run((e, true));
+                on_leave.run(());
+            }
+        }
+    });
+
+    // Init JS bridge after mount
+    Effect::new(move |_| {
+        set_timeout(
+            move || {
+                bridge_init("r-video", "r-dm-canvas");
+                ctx.dm_enabled.set(bridge_danmaku_get_enabled());
+                ctx.dm_opacity.set(bridge_danmaku_get_opacity());
+                ctx.audio_gain.set(bridge_audio_get_gain());
+                ctx.audio_loudness.set(bridge_audio_get_loudness());
+                if let Some(v) = video_el() {
+                    v.set_volume(ctx.volume.get_untracked());
+                }
+            },
+            std::time::Duration::from_millis(50),
+        );
+    });
+
+    // Periodic heartbeat ping
+    let ping_handle = set_interval_with_handle(
+        move || {
+            if ctx.ws_connected.get_untracked() {
+                ctx.send_ws(&WsClientMsg::Ping { client_time_ms: now_ms() });
+            }
+        },
+        std::time::Duration::from_secs(5),
+    );
+
+    // Keyboard shortcuts
+    let key_cb = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |ev: web_sys::KeyboardEvent| {
+        if let Some(target) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) {
+            let tag = target.tag_name().to_ascii_lowercase();
+            if tag == "input" || tag == "textarea" || tag == "select" {
+                return;
+            }
+        }
+        match ev.key().as_str() {
+            " " | "k" | "K" => {
+                ev.prevent_default();
+                if let Some(v) = video_el() {
+                    let pos = v.current_time();
+                    if v.paused() {
+                        ctx.send_ws(&WsClientMsg::Play { position_secs: Some(pos) });
+                        let _ = v.play();
+                    } else {
+                        ctx.send_ws(&WsClientMsg::Pause { position_secs: Some(pos) });
+                        let _ = v.pause();
+                    }
+                }
+            }
+            "f" | "F" => {
+                if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+                    if doc.fullscreen_element().is_some() {
+                        doc.exit_fullscreen();
+                    } else if let Some(stage) = doc.get_element_by_id("r-stage") {
+                        let _ = stage.request_fullscreen();
+                    }
+                }
+            }
+            "t" | "T" => ctx.theater.update(|v| *v = !*v),
+            "?" => ctx.show_shortcuts.update(|v| *v = !*v),
+            _ => {}
+        }
+    });
+    if let Some(w) = web_sys::window() {
+        let _ = w.add_event_listener_with_callback("keydown", key_cb.as_ref().unchecked_ref());
+    }
+    let key_cb_store = StoredValue::new_local(Some(key_cb));
+
+    on_cleanup(move || {
+        if let Ok(h) = ping_handle {
+            h.clear();
+        }
+        key_cb_store.update_value(|opt| {
+            if let Some(cb) = opt.take()
+                && let Some(w) = web_sys::window()
+            {
+                let _ = w.remove_event_listener_with_callback("keydown", cb.as_ref().unchecked_ref());
+            }
+        });
+        ctx.ws_handle.with_value(|opt| {
+            if let Some(ws) = opt {
+                let _ = ws.close();
+            }
+        });
+        bridge_destroy();
+    });
+
+    let copy_share = move |_| {
+        if let Some(w) = web_sys::window()
+            && let Ok(href) = w.location().href()
+        {
+            let _ = w.navigator().clipboard().write_text(&href);
+            toast.run((lang.get().pick("已复制房间链接", "Room link copied").to_string(), false));
+        }
+    };
+
+    let on_play = move |_| {
+        ctx.playing.set(true);
+        if !ctx.suppressing.get_untracked()
+            && let Some(v) = video_el()
+        {
+            ctx.send_ws(&WsClientMsg::Play { position_secs: Some(v.current_time()) });
+        }
+    };
+    let on_pause = move |_| {
+        ctx.playing.set(false);
+        if !ctx.suppressing.get_untracked()
+            && let Some(v) = video_el()
+        {
+            ctx.send_ws(&WsClientMsg::Pause { position_secs: Some(v.current_time()) });
+        }
+    };
+    let on_timeupdate = move |_| {
+        if let Some(v) = video_el() {
+            ctx.current_time.set(v.current_time());
+            let d = v.duration();
+            if d.is_finite() && d > 0.0 {
+                ctx.duration.set(d);
+            }
+            let buf = v.buffered();
+            if buf.length() > 0
+                && let Ok(end) = buf.end(buf.length() - 1)
+            {
+                ctx.buffered_end.set(end);
+            }
+            if v.video_width() > 0 && v.video_height() > 0 {
+                ctx.res_label.set(format!("{}×{}", v.video_width(), v.video_height()));
+            }
+        }
+    };
+
+    view! {
+        <div class="room-head">
+            <div class="row">
+                <button class="btn ghost sm" type="button" on:click=move |_| on_leave.run(())>
+                    {icon("back", true)}
+                    <span>{move || lang.get().pick("返回大厅", "Lobby")}</span>
+                </button>
+                <h3>{move || ctx.room.get().map(|r| r.name).unwrap_or_else(|| lang.get().pick("观影房间", "Room").to_string())}</h3>
+                <button class="btn ghost sm" type="button" on:click=copy_share>
+                    {icon("link", true)}
+                    <span>{move || lang.get().pick("邀请", "Share")}</span>
+                </button>
+            </div>
+            <div class="statusbar">
+                <span class="ws-pill">
+                    <span class="dot" class:ok=move || ctx.ws_connected.get()></span>
+                    <span>{move || ctx.ws_label.get()}</span>
+                </span>
+                <span class="badge">{move || match ctx.rtt_ms.get() {
+                    Some(ms) => format!("RTT {ms}ms"),
+                    None => "RTT --".to_string(),
+                }}</span>
+                <span class="badge">{move || match ctx.drift_secs.get() {
+                    Some(d) => format!("Drift {d:+.2}s"),
+                    None => "Drift --".to_string(),
+                }}</span>
+                <Show when=move || !ctx.res_label.get().is_empty()>
+                    <span class="badge">{move || ctx.res_label.get()}</span>
+                </Show>
+                <Show when=move || !ctx.qualities.get().is_empty()>
+                    <select class="quality-select"
+                            prop:value=move || ctx.active_qn.get().map(|q| q.to_string()).unwrap_or_default()
+                            on:change=move |ev| {
+                                if let Ok(qn) = event_target_value(&ev).parse::<u32>() {
+                                    ctx.save_qn(qn);
+                                    let pos = video_el().map(|v| v.current_time());
+                                    load_media(ctx, ctx.current_media.get_untracked(), pos);
+                                }
+                            }>
+                        <For each=move || ctx.qualities.get() key=|q| q.id children=|q| view! {
+                            <option value=q.id.to_string()>{q.label}</option>
+                        } />
+                    </select>
+                </Show>
+                <Show when=move || !ctx.cdns.get().is_empty()>
+                    <select class="quality-select"
+                            prop:value=move || ctx.active_cdn.get().unwrap_or_default()
+                            on:change=move |ev| {
+                                let c = event_target_value(&ev);
+                                ctx.save_cdn(&c);
+                                let pos = video_el().map(|v| v.current_time());
+                                load_media(ctx, ctx.current_media.get_untracked(), pos);
+                            }>
+                        <For each=move || ctx.cdns.get() key=|c| c.id.clone() children=|c| view! {
+                            <option value=c.id>{c.label}</option>
+                        } />
+                    </select>
+                </Show>
+                <span class="badge eng">{move || ctx.engine_hint.get()}</span>
+                <button class="btn ghost sm icon-pill" type="button" on:click=move |_| ctx.show_shortcuts.set(true)>
+                    {icon("keyboard", true)}<span>"?"</span>
+                </button>
+            </div>
+        </div>
+
+        <div class="watch" class:theater=move || ctx.theater.get()>
+            <div class="watch-main">
+                <div class="stage" id="r-stage" tabindex="0">
+                    <video id="r-video" playsinline crossorigin="anonymous"
+                           on:play=on_play on:pause=on_pause on:timeupdate=on_timeupdate></video>
+                    <canvas id="r-dm-canvas"></canvas>
+                    <Show when=move || ctx.hud_text.get().is_some()>
+                        <div class="stage-hud">{move || ctx.hud_text.get().unwrap_or_default()}</div>
+                    </Show>
+                    <Show when=move || ctx.current_media.get().is_none()>
+                        <div class="empty">
+                            {icon("film", false)}
+                            <div>{move || lang.get().pick("当前没有正在播放的影片", "No media playing")}</div>
+                            <button class="btn primary sm" type="button" on:click=move |_| ctx.show_add_media.set(true)>
+                                {icon("plus", true)}
+                                <span>{move || lang.get().pick("添加影片", "Add Media")}</span>
+                            </button>
+                        </div>
+                    </Show>
+                    <PlayerDock ctx=ctx />
+                </div>
+                <ComposerBar ctx=ctx />
+            </div>
+            <Sidebar ctx=ctx />
+        </div>
+
+        <Show when=move || ctx.show_add_media.get()>
+            <AddMediaModal ctx=ctx />
+        </Show>
+        <Show when=move || ctx.show_shortcuts.get()>
+            <ShortcutsModal on_close=Callback::new(move |_| ctx.show_shortcuts.set(false)) />
+        </Show>
+    }
+}

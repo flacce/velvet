@@ -8,6 +8,7 @@ members = [
     "crates/velvet-webui",
     "crates/velvet-server",
 ]
+exclude = ["crates/velvet-frontend"]
 
 [workspace.package]
 version = "0.1.0"

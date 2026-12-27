@@ -1,0 +1,49 @@
+[package]
+name = "velvet-frontend"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+velvet-common = { path = "../velvet-common" }
+leptos = { version = "0.8.23", features = ["csr"] }
+gloo-net = "0.8.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+uuid = { version = "1.29.3", features = ["v4", "v7", "serde", "js"] }
+chrono = { version = "0.4.46", features = ["serde"] }
+wasm-bindgen = "0.2.131"
+wasm-bindgen-futures = "0.4.81"
+js-sys = "0.3.108"
+console_error_panic_hook = "0.1.7"
+web-sys = { version = "0.3.108", features = [
+    "Window",
+    "Document",
+    "Element",
+    "HtmlElement",
+    "HtmlVideoElement",
+    "HtmlCanvasElement",
+    "HtmlInputElement",
+    "HtmlSelectElement",
+    "Storage",
+    "Location",
+    "History",
+    "Clipboard",
+    "Event",
+    "EventTarget",
+    "KeyboardEvent",
+    "MouseEvent",
+    "PointerEvent",
+    "DomRect",
+    "MessageEvent",
+    "CloseEvent",
+    "WebSocket",
+    "TimeRanges",
+    "Navigator",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

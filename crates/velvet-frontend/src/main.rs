@@ -1,0 +1,14 @@
+mod api;
+mod app;
+mod bridge;
+mod i18n;
+mod icons;
+mod lobby;
+mod modals;
+mod room;
+mod storage;
+
+fn main() {
+    console_error_panic_hook::set_once();
+    leptos::mount::mount_to_body(app::App);
+}
