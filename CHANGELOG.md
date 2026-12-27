@@ -2,6 +2,31 @@
 
 All notable changes to **Velvet · 绒幕** will be documented in this file.
 
+## [0.2.0] - 2026-12-28
+
+### Added
+- **Pure-Rust Leptos `0.8` CSR (WASM) Frontend** (`crates/velvet-frontend`): Modularized into `room/{mod,state,ws,player,sidebar,bili_feed}.rs`, replacing the legacy JS UI and pushing the repository to **91.6% Rust** (`3.4%` JS glue only).
+- **Bilibili Recommended Feed & Watch History**: Added `GET /api/providers/{id}/bilibili/rcmd` (WBI-signed) and `GET /api/providers/{id}/bilibili/history` (cursor-paginated) with **decoupled Feed / Playback accounts** — browse with one account and bind a VIP account to `MediaItem.provider_id` so every room member plays via the same server-side proxy without exposing cookies.
+- **BSB SponsorBlock Auto-Skip**: Integrated `https://bsb.prts.cc/api/skipSegments` (`GET /api/media/sponsor`) with automatic skipping of `sponsor` / `selfpromo` / `interaction` / `intro` / `outro` segments and an in-player **跳广告 / Skip** toggle.
+- **Mobile Danmaku Quick Toggle**: Dedicated touch-friendly danmaku toggle button inside `#r-dock` (visible at `≤ 640px`, accessible in fullscreen).
+
+### Changed
+- **Real-time Sync Engine (`velvet-realtime` & `velvet-frontend`)**:
+  - Decoupled playback state via `tokio::sync::watch<PlaybackState>` for lossless latest-state snapshots on lag recovery.
+  - Upgraded WebSocket fan-out to **true zero-copy `Utf8Bytes`** (single JSON serialization per broadcast, zero `to_owned()` clones).
+  - Replaced wall-clock `Utc::now()` projection with a **monotonic `OnceLock<(Instant, i64)>` clock anchor** immune to NTP jumps.
+  - Added client-side `revision` anti-reorder guard, **6-sample min-RTT NTP filter**, and smooth **`±3%` rate-nudge** drift convergence.
+- **Release & Bundle Optimization**:
+  - Enabled `wasm-opt -Oz` (`data-wasm-opt="z"`), shrinking the WASM bundle from `7.8 MB` to **`1003 KB`** (`392 KB` gzip).
+  - Added Brotli quality-9 pre-compression for `.wasm` and `public, max-age=31536000, immutable` caching for content-hashed frontend assets.
+  - Enabled `lto = true` (fat LTO) for release builds.
+  - CI now builds and embeds the Leptos WASM bundle automatically, publishes raw ready-to-run Linux binaries (no tarball extraction needed), and uses Node.js 24-native Actions (`@v7` / `@v3`).
+
+### Fixed
+- Fixed Bilibili DASH black screen by preserving server-proxied `/api/media/mpd/{token}` URLs instead of rewriting them to `/api/media/stream`.
+- Removed unsupported `streaming.buffer.stableBufferTime` parameter from `dash.js` 5.3.0 config.
+- Fixed shared Bilibili playback account precedence so `MediaItem.provider_id` takes priority over viewers' local preferences.
+
 ## [0.1.0] - 2026-12-28
 
 ### Added

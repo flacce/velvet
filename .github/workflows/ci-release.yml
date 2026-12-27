@@ -95,31 +95,38 @@ jobs:
         run: cargo build --release --bin velvet --target ${{ matrix.target }}
 
       - name: Prepare release binary
+        id: meta
         shell: bash
         run: |
-          BIN="velvet-${{ matrix.target }}${{ matrix.bin_ext }}"
+          VER="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          DATE="$(date -u +'%Y-%m-%d')"
+          BIN="velvet-v${VER}-${{ matrix.target }}${{ matrix.bin_ext }}"
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/velvet${{ matrix.bin_ext }}" "dist/${BIN}"
           chmod +x "dist/${BIN}"
           (cd dist && sha256sum "${BIN}" > "${BIN}.sha256")
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "bin=${BIN}" >> "$GITHUB_OUTPUT"
+          echo "title=v${VER} · ${DATE} (${SHORT_SHA})" >> "$GITHUB_OUTPUT"
           ls -lh dist/
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
-          name: velvet-${{ matrix.target }}
+          name: velvet-v${{ steps.meta.outputs.version }}-${{ matrix.target }}
           path: |
-            dist/velvet-${{ matrix.target }}${{ matrix.bin_ext }}
-            dist/velvet-${{ matrix.target }}${{ matrix.bin_ext }}.sha256
+            dist/${{ steps.meta.outputs.bin }}
+            dist/${{ steps.meta.outputs.bin }}.sha256
 
       - name: Upload release assets
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'latest' }}
-          name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'Latest Build (main)' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', steps.meta.outputs.version) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.meta.outputs.title }}
           prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-          generate_release_notes: false
+          generate_release_notes: true
           body_path: CHANGELOG.md
           files: |
-            dist/velvet-${{ matrix.target }}${{ matrix.bin_ext }}
-            dist/velvet-${{ matrix.target }}${{ matrix.bin_ext }}.sha256
+            dist/${{ steps.meta.outputs.bin }}
+            dist/${{ steps.meta.outputs.bin }}.sha256
