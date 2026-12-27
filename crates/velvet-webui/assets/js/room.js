@@ -140,10 +140,10 @@ export function mountRoomView(root, { roomKey, onLeave }) {
     if (!currentMedia) return;
     if (video.paused || video.ended) {
       video.play().catch(() => {});
-      flashHud(`${icon('play', 'sm')}<span>Play</span>`);
+      flashHud(`${icon('play', 'sm')}<span>${t('hud_play')}</span>`);
     } else {
       video.pause();
-      flashHud(`${icon('pause', 'sm')}<span>Pause</span>`);
+      flashHud(`${icon('pause', 'sm')}<span>${t('hud_pause')}</span>`);
     }
     resetIdle();
   };

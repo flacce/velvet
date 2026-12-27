@@ -256,5 +256,8 @@ export default {
   hud_unmuted: 'Unmuted',
   hud_dm_on: 'Danmaku On',
   hud_dm_off: 'Danmaku Off',
+  hud_play: 'Play',
+  hud_pause: 'Pause',
+  ctrl_volume: 'Volume',
   resumed_at: 'Resumed at {t}',
 };

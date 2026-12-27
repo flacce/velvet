@@ -256,5 +256,8 @@ export default {
   hud_unmuted: '已取消静音',
   hud_dm_on: '弹幕已开启',
   hud_dm_off: '弹幕已关闭',
+  hud_play: '播放',
+  hud_pause: '暂停',
+  ctrl_volume: '音量',
   resumed_at: '已恢复至 {t}',
 };

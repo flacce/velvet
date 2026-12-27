@@ -51,7 +51,7 @@ export function renderRoomShell(root) {
                 <button id="c-fwd10" class="dock-btn" type="button" title="${esc(t('ctrl_fwd_10'))}">${icon('forward', 'sm')}</button>
                 <div class="vol-wrap">
                   <button id="c-mute" class="dock-btn" type="button" title="${esc(t('ctrl_mute'))}">${icon('volume', 'sm')}</button>
-                  <input id="c-vol" class="vol-slider" type="range" min="0" max="1" step="0.02" value="1" aria-label="Volume">
+                  <input id="c-vol" class="vol-slider" type="range" min="0" max="1" step="0.02" value="1" aria-label="${esc(t('ctrl_volume'))}">
                 </div>
                 <span class="time-readout"><b id="c-cur">00:00</b><span class="sep">/</span><span id="c-dur">00:00</span></span>
               </div>
