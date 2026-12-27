@@ -14,6 +14,12 @@ use crate::storage::{get_token, now_ms, ws_url_for_room};
 use super::state::{engine_hint_str, now_hhmm, video_el, with_suppress, ChatEntry, RoomCtx};
 
 pub fn apply_state_to_video(ctx: RoomCtx, st: &PlaybackState) {
+    let last_rev = ctx.last_revision.get_untracked();
+    if st.revision < last_rev {
+        return;
+    }
+    ctx.last_revision.set(st.revision);
+
     let Some(v) = video_el() else {
         return;
     };
@@ -30,7 +36,14 @@ pub fn apply_state_to_video(ctx: RoomCtx, st: &PlaybackState) {
         .unwrap_or(1.5);
 
     with_suppress(ctx, || {
-        if (v.playback_rate() - st.playback_rate).abs() > 0.01 {
+        if st.playing && drift.abs() > 0.35 && drift.abs() <= threshold {
+            // Smooth rate nudging (±3%) to eliminate micro-drift without hard seek stutter
+            let nudge = if drift > 0.0 { 0.97 } else { 1.03 };
+            let target_rate = (st.playback_rate * nudge).clamp(0.25, 4.0);
+            if (v.playback_rate() - target_rate).abs() > 0.005 {
+                v.set_playback_rate(target_rate);
+            }
+        } else if (v.playback_rate() - st.playback_rate).abs() > 0.01 {
             v.set_playback_rate(st.playback_rate);
             ctx.rate.set(st.playback_rate);
         }
@@ -178,8 +191,17 @@ fn handle_server_msg(ctx: RoomCtx, msg: WsServerMsg) {
             server_time_ms,
         } => {
             let rtt = (now_ms() - client_time_ms).max(0);
+            let sample_offset = server_time_ms + rtt / 2 - now_ms();
             ctx.rtt_ms.set(Some(rtt));
-            ctx.clock_offset_ms.set(server_time_ms + rtt / 2 - now_ms());
+            ctx.rtt_samples.update_value(|samples| {
+                if samples.len() >= 6 {
+                    samples.remove(0);
+                }
+                samples.push((rtt, sample_offset));
+                if let Some(&(_, best_offset)) = samples.iter().min_by_key(|(r, _)| *r) {
+                    ctx.clock_offset_ms.set(best_offset);
+                }
+            });
         }
         WsServerMsg::Welcome {
             session_id,

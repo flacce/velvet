@@ -194,6 +194,8 @@
   font-size: 12px; font-weight: 700; color: #fff; background: linear-gradient(135deg, #4f46e5, #e11d48);
 }
 .crown { color: var(--gold); display: inline-flex; }
+.dm-mobile-btn { display: none; font-size: 12px; font-weight: 700; }
+.dm-mobile-btn.active { color: #fff; background: rgba(99, 102, 241, 0.72); }
 
 @media (max-width: 960px) {
   .watch { grid-template-columns: 1fr; }
@@ -206,6 +208,7 @@
   .statusbar::-webkit-scrollbar { display: none; }
   .statusbar > * { flex-shrink: 0; }
   #r-shortcuts-btn { display: none; }
+  .dm-mobile-btn { display: inline-flex; }
   .dock-btn { width: 36px; height: 36px; }
   .player-dock { padding: 20px 10px 8px; }
   .time-readout { font-size: 11px; }

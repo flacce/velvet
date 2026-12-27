@@ -1,15 +1,17 @@
 //! In-memory real-time room synchronization engine.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::sync::nonpoison::Mutex;
+use std::time::Instant;
 
+use axum::extract::ws::Utf8Bytes;
 use chrono::Utc;
 use dashmap::DashMap;
 use velvet_common::constants::DEFAULT_ROOM_HISTORY_LIMIT;
 use velvet_common::models::{DanmakuItem, MediaItem, PlaybackState, RoomMember, RoomSettings};
 use velvet_common::ws::{WsClientMsg, WsServerMsg};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
 /// Default per-room broadcast channel capacity.
@@ -19,10 +21,14 @@ pub const DEFAULT_BROADCAST_CAPACITY: usize = 256;
 const MIN_PLAYBACK_RATE: f64 = 0.1;
 const MAX_PLAYBACK_RATE: f64 = 16.0;
 
-/// Returns the current Unix epoch timestamp in milliseconds.
+/// Returns a monotonic Unix epoch timestamp in milliseconds anchored on first call.
+///
+/// Immune to wall-clock jumps / NTP backward adjustments during process lifetime.
 #[inline]
 pub fn now_unix_ms() -> i64 {
-    Utc::now().timestamp_millis()
+    static ANCHOR: OnceLock<(Instant, i64)> = OnceLock::new();
+    let (base_instant, base_unix_ms) = *ANCHOR.get_or_init(|| (Instant::now(), Utc::now().timestamp_millis()));
+    base_unix_ms.saturating_add(base_instant.elapsed().as_millis() as i64)
 }
 
 /// Projects the expected playback position accounting for measured client RTT.
@@ -42,6 +48,8 @@ pub struct JoinOutcome {
     pub welcome: WsServerMsg,
     pub recent_chat: Vec<WsServerMsg>,
     pub rx: broadcast::Receiver<WsServerMsg>,
+    pub rx_json: broadcast::Receiver<Utf8Bytes>,
+    pub state_rx: watch::Receiver<PlaybackState>,
 }
 
 /// Registry of active watch-together rooms indexed by room key (e.g. room ID or slug).
@@ -233,6 +241,8 @@ pub struct RoomChannel {
     room_key: String,
     state: Mutex<RoomState>,
     tx: broadcast::Sender<WsServerMsg>,
+    tx_json: broadcast::Sender<Utf8Bytes>,
+    state_tx: watch::Sender<PlaybackState>,
 }
 
 impl RoomChannel {
@@ -245,11 +255,15 @@ impl RoomChannel {
         broadcast_capacity: usize,
     ) -> Self {
         let (tx, _) = broadcast::channel(broadcast_capacity);
+        let (tx_json, _) = broadcast::channel(broadcast_capacity);
+        let (state_tx, _) = watch::channel(PlaybackState::default());
         Self {
             room_id,
             room_key,
             state: Mutex::new(RoomState::new(settings, history_limit)),
             tx,
+            tx_json,
+            state_tx,
         }
     }
 
@@ -269,8 +283,26 @@ impl RoomChannel {
     }
 
     /// Broadcasts a message to all currently subscribed listeners.
+    ///
+    /// Serializes the JSON payload **once** into a ref-counted [`Utf8Bytes`] frame
+    /// for true zero-copy fan-out across all WebSocket connections.
     pub fn broadcast(&self, msg: WsServerMsg) {
-        let _ = self.tx.send(msg);
+        if let WsServerMsg::StateSync { ref state, .. } | WsServerMsg::MediaChanged { ref state, .. } = msg {
+            self.state_tx.send_replace(state.clone());
+        }
+        if self.tx_json.receiver_count() > 0
+            && let Ok(json) = serde_json::to_string(&msg)
+        {
+            let _ = self.tx_json.send(Utf8Bytes::from(json));
+        }
+        if self.tx.receiver_count() > 0 {
+            let _ = self.tx.send(msg);
+        }
+    }
+
+    /// Subscribes to the room's latest playback state via a lossless watch channel.
+    pub fn subscribe_state(&self) -> watch::Receiver<PlaybackState> {
+        self.state_tx.subscribe()
     }
 
     /// Joins a client session into the room.
@@ -284,6 +316,8 @@ impl RoomChannel {
         let now_ms = now_unix_ms();
         let session_id = Uuid::new_v4();
         let rx = self.tx.subscribe();
+        let rx_json = self.tx_json.subscribe();
+        let state_rx = self.state_tx.subscribe();
 
         let (member, welcome, recent_chat, joined_broadcast) = {
             let mut st = self.state.lock();
@@ -333,6 +367,8 @@ impl RoomChannel {
             welcome,
             recent_chat,
             rx,
+            rx_json,
+            state_rx,
         })
     }
 

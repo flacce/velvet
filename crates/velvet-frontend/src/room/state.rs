@@ -36,6 +36,8 @@ pub struct RoomCtx {
     pub ws_label: RwSignal<String>,
     pub rtt_ms: RwSignal<Option<i64>>,
     pub clock_offset_ms: RwSignal<i64>,
+    pub rtt_samples: StoredValue<Vec<(i64, i64)>, LocalStorage>,
+    pub last_revision: RwSignal<u64>,
     pub drift_secs: RwSignal<Option<f64>>,
     pub ws_handle: StoredValue<Option<WebSocket>, LocalStorage>,
     pub suppressing: RwSignal<bool>,

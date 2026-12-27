@@ -131,6 +131,16 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
                 </div>
 
                 <div class="dock-group">
+                    <button type="button"
+                            class={move || if ctx.dm_enabled.get() { "dock-btn dm-mobile-btn active" } else { "dock-btn dm-mobile-btn" }}
+                            title=move || lang.get().pick("开关弹幕", "Toggle Danmaku")
+                            on:click=move |_| {
+                                let next = !ctx.dm_enabled.get_untracked();
+                                ctx.dm_enabled.set(next);
+                                bridge_danmaku_set_enabled(next);
+                            }>
+                        {move || if ctx.dm_enabled.get() { lang.get().pick("弹", "DM") } else { lang.get().pick("关", "Off") }}
+                    </button>
                     <select class="dock-select" prop:value=move || format!("{}", ctx.rate.get())
                             on:change=move |ev| {
                                 if let Ok(r) = event_target_value(&ev).parse::<f64>() {

@@ -52,6 +52,8 @@ pub fn RoomView(
         ws_label: RwSignal::new(lang.get_untracked().pick("连接中…", "Connecting…").to_string()),
         rtt_ms: RwSignal::new(None),
         clock_offset_ms: RwSignal::new(0),
+        rtt_samples: StoredValue::new_local(Vec::new()),
+        last_revision: RwSignal::new(0),
         drift_secs: RwSignal::new(None),
         ws_handle: StoredValue::new_local(None),
         suppressing: RwSignal::new(false),

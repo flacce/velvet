@@ -48,7 +48,8 @@ pub async fn handle_ws_with_channel(
     };
 
     let session_id = outcome.session_id;
-    let mut rx = outcome.rx;
+    let mut rx_json = outcome.rx_json;
+    let state_rx = outcome.state_rx;
 
     if let Err(err) = send_ws_json(&mut socket, &outcome.welcome).await {
         debug!(room = %channel.room_key(), %session_id, error = %err, "failed to send ws welcome; client closed early");
@@ -118,10 +119,10 @@ pub async fn handle_ws_with_channel(
                     }
                 }
             }
-            broadcast = rx.recv() => {
+            broadcast = rx_json.recv() => {
                 match broadcast {
-                    Ok(server_msg) => {
-                        if send_sink_json(&mut ws_tx, &server_msg).await.is_err() {
+                    Ok(frame) => {
+                        if ws_tx.send(Message::Text(frame)).await.is_err() {
                             debug!(room = %channel.room_key(), %session_id, "ws broadcast send failed; client disconnected");
                             break;
                         }
@@ -129,7 +130,7 @@ pub async fn handle_ws_with_channel(
                     Err(RecvError::Lagged(skipped)) => {
                         warn!(room = %channel.room_key(), %session_id, skipped, "ws client lagged; resending state snapshot");
                         let snapshot = WsServerMsg::StateSync {
-                            state: channel.snapshot_state(),
+                            state: state_rx.borrow().clone(),
                             triggered_by: None,
                             server_time_ms: now_unix_ms(),
                         };
