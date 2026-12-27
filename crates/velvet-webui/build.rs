@@ -46,10 +46,15 @@ fn main() {
 
         let raw = fs::read(file_path).expect("read asset file");
 
+        let br_quality = if file_path.extension().and_then(|e| e.to_str()) == Some("wasm") {
+            9
+        } else {
+            6
+        };
         let mut br_buf = Vec::new();
         {
             let params = BrotliEncoderParams {
-                quality: 6,
+                quality: br_quality,
                 lgwin: 22,
                 ..Default::default()
             };
@@ -68,7 +73,9 @@ fn main() {
         let digest = Sha256::digest(&raw);
         let etag = format!("\"{}\"", hex::encode(digest));
         let content_type = guess_content_type(file_path);
-        let is_immutable = web_path.starts_with("/vendor/");
+        let is_immutable = web_path.starts_with("/vendor/")
+            || (web_path.starts_with("/velvet-frontend-")
+                && (web_path.ends_with(".wasm") || web_path.ends_with(".js")));
 
         let raw_file = embedded_dir.join(format!("asset_{idx}.raw"));
         let br_file = embedded_dir.join(format!("asset_{idx}.br"));

@@ -92,7 +92,6 @@ export class MediaPlayer {
             abr: { autoSwitchBitrate: { video: true, audio: true } },
             buffer: {
               fastSwitchEnabled: true,
-              stableBufferTime: 12,
               bufferTimeAtTopQuality: 20,
             },
           },

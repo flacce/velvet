@@ -99,25 +99,30 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
         match api::resolve_media(&req).await {
             Ok(resp) => {
                 let r = resp.resolved;
-                let stream_url = if r.use_proxy {
-                    let token = js_sys::encode_uri_component(&get_token());
-                    let t = js_sys::encode_uri_component(&m.source);
-                    let mut u = format!(
-                        "/api/media/stream?target={t}&provider_kind={}&token={token}",
-                        m.provider_kind.as_str()
-                    );
-                    if let Some(pid) = m.provider_id {
-                        u.push_str(&format!("&provider_id={pid}"));
+                let stream_url = match r.url.as_deref() {
+                    // Server-proxied MPD/segment URLs (e.g. Bilibili DASH `/api/media/mpd/{token}`)
+                    // must be passed directly to dash.js rather than rewritten to `/api/media/stream`.
+                    Some(u) if u.starts_with("/api/") => u.to_string(),
+                    _ if r.use_proxy => {
+                        let token = js_sys::encode_uri_component(&get_token());
+                        let t = js_sys::encode_uri_component(&m.source);
+                        let mut u = format!(
+                            "/api/media/stream?target={t}&provider_kind={}&token={token}",
+                            m.provider_kind.as_str()
+                        );
+                        if let Some(pid) = effective_pid {
+                            u.push_str(&format!("&provider_id={pid}"));
+                        }
+                        if let Some(q) = r.active_quality {
+                            u.push_str(&format!("&quality={q}"));
+                        }
+                        if let Some(c) = r.active_cdn.as_deref() {
+                            u.push_str(&format!("&cdn={}", js_sys::encode_uri_component(c)));
+                        }
+                        u
                     }
-                    if let Some(q) = r.active_quality {
-                        u.push_str(&format!("&quality={q}"));
-                    }
-                    if let Some(c) = r.active_cdn.as_deref() {
-                        u.push_str(&format!("&cdn={}", js_sys::encode_uri_component(c)));
-                    }
-                    u
-                } else {
-                    r.url.clone().unwrap_or_else(|| m.source.clone())
+                    Some(u) => u.to_string(),
+                    None => m.source.clone(),
                 };
                 let hint = engine_hint_str(r.engine_hint);
                 ctx.engine_hint.set(hint.to_string());
