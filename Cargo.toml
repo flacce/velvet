@@ -1,0 +1,79 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/velvet-common",
+    "crates/velvet-storage",
+    "crates/velvet-providers",
+    "crates/velvet-realtime",
+    "crates/velvet-webui",
+    "crates/velvet-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+# Internal workspace crates
+velvet-common = { path = "crates/velvet-common" }
+velvet-storage = { path = "crates/velvet-storage" }
+velvet-providers = { path = "crates/velvet-providers" }
+velvet-realtime = { path = "crates/velvet-realtime" }
+velvet-webui = { path = "crates/velvet-webui" }
+
+# Async runtime & networking
+tokio = { version = "1.54.2", features = ["full"] }
+tokio-util = { version = "0.7.20", features = ["io", "codec", "rt"] }
+tokio-stream = { version = "0.1.19", features = ["sync", "time", "io-util"] }
+futures-util = "0.3.34"
+bytes = "1.12.2"
+
+# HTTP server & client
+axum = { version = "0.8.9", features = ["ws", "http2", "macros", "multipart"] }
+axum-core = "0.5.6"
+tower = { version = "0.5.3", features = ["util", "timeout", "limit", "buffer"] }
+tower-http = { version = "0.6.11", features = ["cors", "trace", "compression-br", "compression-gzip", "fs", "set-header", "limit"] }
+http = "1.6.0"
+http-body = "1.1.0"
+http-body-util = "0.1.5"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream", "json", "gzip", "brotli", "cookies", "query"] }
+
+# Storage & concurrency
+sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "runtime-tokio", "migrate", "macros", "chrono", "uuid", "json"] }
+dashmap = { version = "6.2.1", features = ["serde"] }
+moka = { version = "0.12.16", features = ["future"] }
+
+# Auth, crypto & compression
+argon2 = "0.6.0"
+jsonwebtoken = "12.0.0"
+sha2 = "0.11.3"
+md-5 = "0.11.0"
+brotli = "9.1.5"
+flate2 = "1.1.11"
+base64 = "0.22.1"
+hex = "0.4.3"
+rand = "0.9.5"
+
+# Serialization, parsing & utilities
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+serde_urlencoded = "0.7.1"
+uuid = { version = "1.29.3", features = ["v4", "v7", "serde"] }
+chrono = { version = "0.4.46", features = ["serde"] }
+url = { version = "2.5.9", features = ["serde"] }
+mime = "0.3.18"
+percent-encoding = "2.3.2"
+regex = "1.13.2"
+
+# CLI, errors & observability
+clap = { version = "4.6.10", features = ["derive", "env"] }
+thiserror = "2.0.21"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt", "json"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,304 @@
+//! Health, server info, authentication, and admin user management REST handlers.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use http::StatusCode;
+use velvet_common::{
+    APP_NAME, APP_VERSION, AdminCreateUserRequest, AdminSettingsRequest, AdminSettingsResponse,
+    AdminUpdateUserRequest, AppError, AuthResponse, ChangePasswordRequest, HealthResponse,
+    LoginRequest, MeResponse, ProviderKind, PublicUser, RegisterRequest, ServerInfoResponse,
+    UserListResponse, UserRole,
+};
+use velvet_storage::{hash_password, verify_password};
+use uuid::Uuid;
+
+use crate::auth_mw::AuthUser;
+use crate::state::{ApiResult, AppState};
+
+pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
+    Json(HealthResponse {
+        status: "ok".to_string(),
+        uptime_secs: state.started_at.elapsed().as_secs(),
+    })
+}
+
+pub async fn info(State(state): State<AppState>) -> ApiResult<Json<ServerInfoResponse>> {
+    let room_count = state.storage.count_rooms().await? as usize;
+    let providers = state.storage.list_providers().await?;
+    let mut providers_enabled: Vec<ProviderKind> = providers
+        .into_iter()
+        .filter(|p| p.enabled)
+        .map(|p| p.kind)
+        .collect();
+    providers_enabled.sort_by_key(|k| k.as_str());
+    providers_enabled.dedup();
+
+    Ok(Json(ServerInfoResponse {
+        name: APP_NAME.to_string(),
+        version: APP_VERSION.to_string(),
+        allow_registration: state.registration_allowed(),
+        room_count,
+        online_users: state
+            .hub
+            .active_rooms()
+            .iter()
+            .map(|k| state.hub.member_count(k))
+            .sum(),
+        providers_enabled,
+    }))
+}
+
+pub async fn login(
+    State(state): State<AppState>,
+    Json(req): Json<LoginRequest>,
+) -> ApiResult<Json<AuthResponse>> {
+    let user = state
+        .storage
+        .find_user_by_username(&req.username)
+        .await?
+        .ok_or_else(|| AppError::Unauthorized("用户名或密码错误".to_string()))?;
+
+    if user.banned {
+        return Err(AppError::Forbidden("账号已被封禁".to_string()).into());
+    }
+
+    if !verify_password(&req.password, &user.password_hash)? {
+        return Err(AppError::Unauthorized("用户名或密码错误".to_string()).into());
+    }
+
+    let (token, expires_at) = state.jwt.sign(&user)?;
+    Ok(Json(AuthResponse {
+        token,
+        expires_at,
+        user: PublicUser::from(&user),
+    }))
+}
+
+pub async fn register(
+    State(state): State<AppState>,
+    Json(req): Json<RegisterRequest>,
+) -> ApiResult<(StatusCode, Json<AuthResponse>)> {
+    if !state.registration_allowed() {
+        return Err(
+            AppError::Forbidden("当前未开放公开注册，请联系管理员创建账号".to_string()).into(),
+        );
+    }
+    let username = req.username.trim();
+    if username.len() < 2 {
+        return Err(AppError::Validation("用户名至少需要 2 个字符".to_string()).into());
+    }
+    if req.password.len() < 4 {
+        return Err(AppError::Validation("密码至少需要 4 个字符".to_string()).into());
+    }
+
+    let password_hash = hash_password(&req.password)?;
+    let user = state
+        .storage
+        .create_user(
+            username,
+            &password_hash,
+            UserRole::User,
+            req.nickname.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            None,
+        )
+        .await?;
+
+    let (token, expires_at) = state.jwt.sign(&user)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(AuthResponse {
+            token,
+            expires_at,
+            user: PublicUser::from(&user),
+        }),
+    ))
+}
+
+pub async fn me(
+    State(state): State<AppState>,
+    AuthUser(claims): AuthUser,
+) -> ApiResult<Json<MeResponse>> {
+    let user = state
+        .storage
+        .find_user_by_id(claims.sub)
+        .await?
+        .ok_or_else(|| AppError::Unauthorized("用户不存在，请重新登录".to_string()))?;
+
+    if user.banned {
+        return Err(AppError::Forbidden("账号已被封禁".to_string()).into());
+    }
+
+    Ok(Json(MeResponse {
+        user: PublicUser::from(&user),
+    }))
+}
+
+pub async fn change_password(
+    State(state): State<AppState>,
+    AuthUser(claims): AuthUser,
+    Json(req): Json<ChangePasswordRequest>,
+) -> ApiResult<StatusCode> {
+    let user = state
+        .storage
+        .find_user_by_id(claims.sub)
+        .await?
+        .ok_or_else(|| AppError::Unauthorized("用户不存在，请重新登录".to_string()))?;
+    if user.banned {
+        return Err(AppError::Forbidden("账号已被封禁".to_string()).into());
+    }
+    if !verify_password(&req.old_password, &user.password_hash)? {
+        return Err(AppError::Unauthorized("原密码不正确".to_string()).into());
+    }
+    if req.new_password.len() < 4 {
+        return Err(AppError::Validation("新密码至少需要 4 个字符".to_string()).into());
+    }
+    let new_hash = hash_password(&req.new_password)?;
+    state
+        .storage
+        .update_user_password(user.id, &new_hash)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn ensure_admin(role: UserRole) -> ApiResult<()> {
+    if role != UserRole::Admin {
+        return Err(AppError::Forbidden("仅管理员可执行此操作".to_string()).into());
+    }
+    Ok(())
+}
+
+pub async fn admin_list_users(
+    State(state): State<AppState>,
+    AuthUser(claims): AuthUser,
+) -> ApiResult<Json<UserListResponse>> {
+    ensure_admin(claims.role)?;
+    let users = state
+        .storage
+        .list_users()
+        .await?
+        .iter()
+        .map(PublicUser::from)
+        .collect();
+    Ok(Json(UserListResponse { users }))
+}
+
+pub async fn admin_create_user(
+    State(state): State<AppState>,
+    AuthUser(claims): AuthUser,
+    Json(req): Json<AdminCreateUserRequest>,
+) -> ApiResult<(StatusCode, Json<PublicUser>)> {
+    ensure_admin(claims.role)?;
+    let username = req.username.trim();
+    if username.len() < 2 {
+        return Err(AppError::Validation("用户名至少需要 2 个字符".to_string()).into());
+    }
+    if req.password.len() < 4 {
+        return Err(AppError::Validation("密码至少需要 4 个字符".to_string()).into());
+    }
+    let password_hash = hash_password(&req.password)?;
+    let user = state
+        .storage
+        .create_user(
+            username,
+            &password_hash,
+            req.role,
+            req.nickname.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            None,
+        )
+        .await?;
+    Ok((StatusCode::CREATED, Json(PublicUser::from(&user))))
+}
+
+pub async fn admin_update_user(
+    State(state): State<AppState>,
+    AuthUser(claims): AuthUser,
+    Path(id): Path<Uuid>,
+    Json(req): Json<AdminUpdateUserRequest>,
+) -> ApiResult<Json<PublicUser>> {
+    ensure_admin(claims.role)?;
+    let existing = state
+        .storage
+        .find_user_by_id(id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("用户不存在".to_string()))?;
+
+    let demoting = existing.role == UserRole::Admin
+        && matches!(req.role, Some(UserRole::User));
+    let banning = existing.role == UserRole::Admin && !existing.banned && req.banned == Some(true);
+    if (demoting || banning) && state.storage.count_admins().await? <= 1 {
+        return Err(AppError::Forbidden("至少需要保留一名可用管理员账号".to_string()).into());
+    }
+
+    let new_password_hash = match req.password.as_deref().filter(|p| !p.is_empty()) {
+        Some(pw) => {
+            if pw.len() < 4 {
+                return Err(AppError::Validation("密码至少需要 4 个字符".to_string()).into());
+            }
+            Some(hash_password(pw)?)
+        }
+        None => None,
+    };
+
+    let updated = state
+        .storage
+        .update_user(
+            id,
+            req.nickname.as_deref(),
+            req.role,
+            req.banned,
+            new_password_hash.as_deref(),
+        )
+        .await?;
+    Ok(Json(PublicUser::from(&updated)))
+}
+
+pub async fn admin_delete_user(
+    State(state): State<AppState>,
+    AuthUser(claims): AuthUser,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    ensure_admin(claims.role)?;
+    if id == claims.sub {
+        return Err(AppError::Forbidden("不能删除当前登录账号".to_string()).into());
+    }
+    let existing = state
+        .storage
+        .find_user_by_id(id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("用户不存在".to_string()))?;
+    if existing.role == UserRole::Admin && !existing.banned && state.storage.count_admins().await? <= 1
+    {
+        return Err(AppError::Forbidden("至少需要保留一名可用管理员账号".to_string()).into());
+    }
+    state.storage.delete_user(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn admin_get_settings(
+    State(state): State<AppState>,
+    AuthUser(claims): AuthUser,
+) -> ApiResult<Json<AdminSettingsResponse>> {
+    ensure_admin(claims.role)?;
+    Ok(Json(AdminSettingsResponse {
+        allow_registration: state.registration_allowed(),
+    }))
+}
+
+pub async fn admin_update_settings(
+    State(state): State<AppState>,
+    AuthUser(claims): AuthUser,
+    Json(req): Json<AdminSettingsRequest>,
+) -> ApiResult<Json<AdminSettingsResponse>> {
+    ensure_admin(claims.role)?;
+    state
+        .storage
+        .set_meta(
+            "allow_registration",
+            if req.allow_registration { "true" } else { "false" },
+        )
+        .await?;
+    state.set_registration_allowed(req.allow_registration);
+    Ok(Json(AdminSettingsResponse {
+        allow_registration: req.allow_registration,
+    }))
+}

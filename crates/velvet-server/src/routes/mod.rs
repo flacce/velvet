@@ -1,0 +1,101 @@
+//! Axum router assembly, middleware layers, and embedded WebUI fallback.
+
+pub mod auth;
+pub mod media;
+pub mod providers;
+pub mod rooms;
+pub mod ws;
+
+use axum::Router;
+use axum::response::Response;
+use axum::routing::{delete, get, post, put};
+use http::{HeaderMap, Uri};
+use tower_http::cors::CorsLayer;
+use tower_http::trace::TraceLayer;
+
+use crate::state::AppState;
+
+pub fn build_router(state: AppState) -> Router {
+    let api = Router::new()
+        .route("/health", get(auth::health))
+        .route("/info", get(auth::info))
+        .route("/auth/login", post(auth::login))
+        .route("/auth/register", post(auth::register))
+        .route("/auth/me", get(auth::me))
+        .route("/auth/password", post(auth::change_password))
+        .route(
+            "/admin/users",
+            get(auth::admin_list_users).post(auth::admin_create_user),
+        )
+        .route(
+            "/admin/users/{id}",
+            put(auth::admin_update_user).delete(auth::admin_delete_user),
+        )
+        .route(
+            "/admin/settings",
+            get(auth::admin_get_settings).put(auth::admin_update_settings),
+        )
+        .route("/rooms", get(rooms::list_rooms).post(rooms::create_room))
+        .route(
+            "/rooms/{id}",
+            get(rooms::get_room)
+                .put(rooms::update_room)
+                .delete(rooms::delete_room),
+        )
+        .route("/rooms/{id}/join", post(rooms::join_room))
+        .route(
+            "/rooms/{id}/playlist",
+            get(rooms::get_playlist).post(rooms::add_playlist_item),
+        )
+        .route("/rooms/{id}/playlist/reorder", put(rooms::reorder_playlist))
+        .route(
+            "/rooms/{id}/playlist/{item_id}",
+            delete(rooms::remove_playlist_item),
+        )
+        .route(
+            "/rooms/{id}/danmaku",
+            get(rooms::list_danmaku).post(rooms::send_danmaku),
+        )
+        .route("/rooms/{id}/ws", get(ws::ws_room_handler))
+        .route(
+            "/providers",
+            get(providers::list_providers).post(providers::create_provider),
+        )
+        .route("/providers/alist/login", post(providers::alist_login))
+        .route(
+            "/providers/bilibili/qrcode/generate",
+            post(providers::bilibili_qrcode_generate),
+        )
+        .route(
+            "/providers/bilibili/qrcode/poll",
+            get(providers::bilibili_qrcode_poll),
+        )
+        .route(
+            "/providers/bilibili/status",
+            post(providers::bilibili_status),
+        )
+        .route(
+            "/providers/{id}",
+            get(providers::get_provider)
+                .put(providers::update_provider)
+                .delete(providers::delete_provider),
+        )
+        .route("/media/browse", get(media::browse_media))
+        .route("/media/resolve", post(media::resolve_media))
+        .route("/media/stream", get(media::stream_media))
+        .route("/media/remux", get(media::remux_media))
+        .route("/media/subtitle", get(media::subtitle_media))
+        .route("/media/danmaku", get(media::danmaku_media));
+
+    Router::new()
+        .nest("/api", api)
+        .route("/ws/rooms/{id}", get(ws::ws_room_handler))
+        .fallback(serve_webui_fallback)
+        .layer(TraceLayer::new_for_http())
+        .layer(CorsLayer::permissive())
+        .with_state(state)
+}
+
+async fn serve_webui_fallback(uri: Uri, headers: HeaderMap) -> Response {
+    velvet_webui::serve_asset(uri.path(), &headers)
+}

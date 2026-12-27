@@ -1,0 +1,19 @@
+[package]
+name = "velvet-storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+velvet-common.workspace = true
+argon2.workspace = true
+chrono.workspace = true
+hex.workspace = true
+jsonwebtoken = { workspace = true, features = ["rust_crypto"] }
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true

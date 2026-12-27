@@ -1,0 +1,45 @@
+[package]
+name = "velvet-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "velvet"
+path = "src/main.rs"
+
+[dependencies]
+velvet-common.workspace = true
+velvet-storage.workspace = true
+velvet-providers.workspace = true
+velvet-realtime.workspace = true
+velvet-webui.workspace = true
+
+axum.workspace = true
+axum-core.workspace = true
+base64.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+clap.workspace = true
+dashmap.workspace = true
+futures-util.workspace = true
+http.workspace = true
+http-body.workspace = true
+http-body-util.workspace = true
+jsonwebtoken.workspace = true
+mime.workspace = true
+moka.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tokio-util.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+uuid.workspace = true

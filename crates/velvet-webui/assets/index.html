@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Velvet · 绒幕影院</title>
+<link rel="stylesheet" href="/css/tokens.css">
+<link rel="stylesheet" href="/css/layout.css">
+<link rel="stylesheet" href="/css/cinema.css">
+<link rel="modulepreload" href="/js/i18n.js">
+</head>
+<body>
+<header id="topbar">
+  <a id="brand" href="/">
+    <span class="brand-mark" aria-hidden="true">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="2.5"/><path d="M7 2v20M17 2v20M2 12h20M2 7h5M2 17h5M17 7h5M17 17h5"/></svg>
+    </span>
+    <span>Velvet</span>
+    <small data-i18n="brand_sub">绒幕</small>
+  </a>
+  <nav id="topnav">
+    <button id="whoami" class="btn ghost sm" type="button" hidden data-i18n-title="change_pwd" title="修改密码"></button>
+    <button id="btn-users" class="btn ghost sm" type="button" hidden></button>
+    <button id="btn-providers" class="btn ghost sm" type="button" hidden></button>
+    <button id="btn-lang" class="lang-toggle" type="button" data-i18n-title="lang_toggle_title" title="切换中 / 英文">EN</button>
+    <button id="btn-logout" class="btn ghost sm" type="button" hidden></button>
+  </nav>
+</header>
+
+<main id="view"></main>
+
+<div id="auth-overlay" class="overlay" hidden>
+  <form id="auth-form" class="card modal auth-card">
+    <div class="auth-brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg class="icon lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="2.5"/><path d="M7 2v20M17 2v20M2 12h20M2 7h5M2 17h5M17 7h5M17 17h5"/></svg>
+      </div>
+      <h2 id="auth-title">登录绒幕影院</h2>
+      <p data-i18n="auth_subtitle">与好友实时同步观影，共享弹幕与聊天</p>
+    </div>
+    <label><span data-i18n="auth_username">用户名</span>
+      <input name="username" placeholder="root" autocomplete="username" required>
+    </label>
+    <label><span data-i18n="auth_password">密码</span>
+      <input name="password" type="password" autocomplete="current-password" required>
+    </label>
+    <label id="nick-row" hidden><span data-i18n="auth_nickname">昵称</span>
+      <input name="nickname" data-i18n-ph="auth_nickname_ph" placeholder="选填，用于房间显示">
+    </label>
+    <p id="auth-hint" class="hint" data-i18n-html="auth_hint">默认管理员账号为 <code>root</code>，首次启动时自动生成的密码会打印在服务端日志中。</p>
+    <p id="auth-error" class="error"></p>
+    <div class="row between" style="margin-top:14px">
+      <button class="btn ghost sm" type="button" id="auth-toggle">没有账号？去注册</button>
+      <button class="btn primary" type="submit" id="auth-submit">立即登录</button>
+    </div>
+  </form>
+</div>
+
+<div id="modal-host" class="overlay" hidden><div class="card modal" id="modal"></div></div>
+<div id="toast"></div>
+
+<script src="/app.js" type="module"></script>
+</body>
+</html>

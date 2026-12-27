@@ -1,0 +1,36 @@
+/* Design tokens for Velvet dark cinema theme */
+:root {
+  --bg: #07080d;
+  --bg-elev: #0e1018;
+  --panel: rgba(18, 21, 32, 0.78);
+  --panel-solid: #121520;
+  --panel2: rgba(28, 33, 49, 0.86);
+  --panel-hover: rgba(38, 45, 66, 0.92);
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  --fg: #eef1f7;
+  --fg-soft: #cfd5e3;
+  --dim: #8c95ab;
+  --muted: #626b82;
+  --accent: #e50914;
+  --accent2: #ff4f5e;
+  --accent-glow: rgba(229, 9, 20, 0.32);
+  --amber: #f59e0b;
+  --rose: #f43f5e;
+  --gold: #fbbf24;
+  --ok: #34d399;
+  --ok-glow: rgba(52, 211, 153, 0.38);
+  --warn: #fbbf24;
+  --info: #60a5fa;
+  --radius-sm: 8px;
+  --radius: 14px;
+  --radius-lg: 18px;
+  --shadow-sm: 0 4px 14px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.68);
+  --shadow-stage: 0 22px 70px rgba(0, 0, 0, 0.82), 0 0 80px rgba(229, 9, 20, 0.08);
+  --font: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --topbar-h: 60px;
+}

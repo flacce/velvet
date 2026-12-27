@@ -1,0 +1,16 @@
+[package]
+name = "velvet-webui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+velvet-common.workspace = true
+axum.workspace = true
+http.workspace = true
+
+[build-dependencies]
+brotli.workspace = true
+flate2.workspace = true
+sha2.workspace = true
+hex.workspace = true
