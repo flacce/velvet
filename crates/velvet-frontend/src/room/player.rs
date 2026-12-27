@@ -92,10 +92,8 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
                         }
                         key=|s| s.uuid.clone()
                         children=move |seg| {
-                            let d = ctx.duration.get();
-                            let left = if d > 0.0 { (seg.start_secs / d * 100.0).clamp(0.0, 100.0) } else { 0.0 };
-                            let right = if d > 0.0 { (seg.end_secs / d * 100.0).clamp(left, 100.0) } else { left };
-                            let width = (right - left).min(100.0 - left);
+                            let start_secs = seg.start_secs;
+                            let end_secs = seg.end_secs;
                             let cls = match seg.category.as_str() {
                                 "sponsor" => "scrub-seg sponsor",
                                 "selfpromo" => "scrub-seg selfpromo",
@@ -114,13 +112,26 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
                             };
                             let tip = format!(
                                 "{cat_label} ({} - {})",
-                                format_time(seg.start_secs),
-                                format_time(seg.end_secs)
+                                format_time(start_secs),
+                                format_time(end_secs)
                             );
+                            let style = move || {
+                                let d = ctx.duration.get();
+                                let left = if d > 0.0 {
+                                    (start_secs / d * 100.0).clamp(0.0, 100.0)
+                                } else {
+                                    0.0
+                                };
+                                let right = if d > 0.0 {
+                                    (end_secs / d * 100.0).clamp(left, 100.0)
+                                } else {
+                                    left
+                                };
+                                let width = (right - left).min(100.0 - left);
+                                format!("left:{left:.2}%;width:{width:.2}%")
+                            };
                             view! {
-                                <div class=cls
-                                     style=format!("left:{left:.2}%;width:{width:.2}%")
-                                     title=tip></div>
+                                <div class=cls style=style title=tip></div>
                             }
                         }
                     />

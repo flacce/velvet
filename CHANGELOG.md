@@ -2,6 +2,19 @@
 
 All notable changes to **Velvet · 绒幕** will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **WS auto-reconnect**: Exponential backoff (`1s → 2s → 4s → 8s → 15s max`) with stale-socket generation guards, unmount cleanup, and `RequestState` resync on reconnect.
+- **SponsorBlock scrub-rail markers**: Renders BSB segments directly on `.scrub-rail` with reactive percentage positioning, category coloring, and time-range tooltips.
+- **Bilibili history resume pill**: Shows a one-click dismissible resume prompt when loading a history item with `progress_secs > 10`.
+- **Auth rate limiting & configurable CORS**: Replaced permissive CORS with `VELVET_CORS_ORIGINS` (same-origin default, `*`, or comma-separated allowlist) and added a `20 req / 60s` per-IP sliding-window limiter on `/api/auth/login` and `/api/auth/register` (`HTTP 429`).
+- **Tests**: Added `bili_extras` JSON parser unit tests and `velvet-server` ephemeral-listener E2E tests covering health/info, auth, rate limiting, rooms/playlist, and WS `Ping`/`Pong`.
+
+### Changed
+- Split `crates/velvet-providers/src/bilibili.rs` into `bilibili/{mod,auth,dash,resolve}.rs` with all public exports preserved.
+- Split `crates/velvet-storage/src/repos.rs` into `repos/{mod,users,rooms,providers,danmaku}.rs` with all `Storage` methods unchanged.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added
