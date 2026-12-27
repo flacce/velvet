@@ -3,12 +3,13 @@ import { icon } from './icons.js';
 import { $, esc, formatTime } from './ui.js';
 
 export const DM_COLORS = ['#ffffff', '#ff5a64', '#fbbf24', '#34d399', '#60a5fa', '#c084fc'];
+export const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
 export function renderRoomShell(root) {
   root.innerHTML = `
     <div class="room-head">
       <div class="row">
-        <button id="r-back" class="btn ghost sm">${icon('back', 'sm')}<span>${esc(t('room_back'))}</span></button>
+        <button id="r-back" class="btn ghost sm" type="button">${icon('back', 'sm')}<span>${esc(t('room_back'))}</span></button>
         <h3 id="r-title">${esc(t('room_default_title'))}</h3>
         <button id="r-share" class="btn ghost sm" type="button">${icon('link', 'sm')}<span>${esc(t('room_share'))}</span></button>
       </div>
@@ -20,35 +21,68 @@ export function renderRoomShell(root) {
         <select id="r-quality" class="quality-select" title="${esc(t('quality_title'))}" hidden></select>
         <select id="r-cdn" class="quality-select" title="${esc(t('cdn_title'))}" hidden></select>
         <span class="badge eng" id="r-eng">${esc(t('eng_native'))}</span>
+        <button id="r-shortcuts-btn" class="btn ghost sm icon-pill" type="button" title="${esc(t('shortcuts_title'))} (?)">${icon('keyboard', 'sm')}<span>?</span></button>
       </div>
     </div>
-    <div class="watch">
-      <div>
-        <div class="stage">
-          <video id="r-video" controls playsinline crossorigin="anonymous"></video>
+    <div class="watch" id="r-watch">
+      <div class="watch-main">
+        <div class="stage" id="r-stage" tabindex="0">
+          <video id="r-video" playsinline crossorigin="anonymous"></video>
           <canvas id="r-dm-canvas"></canvas>
+          <div id="r-hud" class="stage-hud" hidden></div>
           <div id="r-empty" class="empty">
             ${icon('film')}
             <div>${esc(t('stage_empty'))}</div>
             <button id="r-empty-add" class="btn primary sm" type="button">${icon('plus', 'sm')}<span>${esc(t('stage_empty_cta'))}</span></button>
           </div>
-        </div>
-        <div class="card controls">
-          <div class="audio-panel">
-            <span class="audio-label" title="${esc(t('audio_gain_title'))}">${icon('volume', 'sm')}<span>${esc(t('audio_gain_title'))}</span></span>
-            <input id="a-gain" class="gain-slider" type="range" min="0" max="300" value="100">
-            <span id="a-pct" class="pct">100%</span>
-            <button id="a-reset" class="btn sm outline" type="button" title="${esc(t('audio_reset'))}">100%</button>
-            <label class="switch"><input id="a-loud" type="checkbox"><span class="track"></span><span>${esc(t('audio_loudness'))}</span></label>
+          <div class="player-dock" id="r-dock">
+            <div class="scrub-wrap" id="r-scrub">
+              <div class="scrub-tip" id="r-scrub-tip" hidden>00:00</div>
+              <div class="scrub-rail">
+                <div class="scrub-buf" id="r-buf"></div>
+                <div class="scrub-fill" id="r-fill"></div>
+                <div class="scrub-thumb" id="r-thumb"></div>
+              </div>
+            </div>
+            <div class="dock-row">
+              <div class="dock-group">
+                <button id="c-play" class="dock-btn" type="button" title="${esc(t('ctrl_play_pause'))}">${icon('play', 'sm')}</button>
+                <button id="c-back10" class="dock-btn" type="button" title="${esc(t('ctrl_back_10'))}">${icon('rewind', 'sm')}</button>
+                <button id="c-fwd10" class="dock-btn" type="button" title="${esc(t('ctrl_fwd_10'))}">${icon('forward', 'sm')}</button>
+                <div class="vol-wrap">
+                  <button id="c-mute" class="dock-btn" type="button" title="${esc(t('ctrl_mute'))}">${icon('volume', 'sm')}</button>
+                  <input id="c-vol" class="vol-slider" type="range" min="0" max="1" step="0.02" value="1" aria-label="Volume">
+                </div>
+                <span class="time-readout"><b id="c-cur">00:00</b><span class="sep">/</span><span id="c-dur">00:00</span></span>
+              </div>
+              <div class="dock-group">
+                <select id="c-rate" class="dock-select" title="${esc(t('ctrl_speed'))}">
+                  ${PLAYBACK_RATES.map((r) => `<option value="${r}" ${r === 1 ? 'selected' : ''}>${r}×</option>`).join('')}
+                </select>
+                <button id="c-pip" class="dock-btn" type="button" title="${esc(t('ctrl_pip'))}">${icon('pip', 'sm')}</button>
+                <button id="c-theater" class="dock-btn" type="button" title="${esc(t('ctrl_theater'))}">${icon('theater', 'sm')}</button>
+                <button id="c-fs" class="dock-btn" type="button" title="${esc(t('ctrl_fullscreen'))}">${icon('fullscreen', 'sm')}</button>
+              </div>
+            </div>
           </div>
+        </div>
+        <div class="card composer-bar">
           <div class="ctrl-row">
             <label class="switch"><input id="dm-on" type="checkbox" checked><span class="track"></span><span>${esc(t('dm_toggle'))}</span></label>
             <input id="dm-op" class="op-slider" type="range" min="0.1" max="1" step="0.1" value="0.9" title="${esc(t('dm_opacity_title'))}">
             <div class="swatches" id="dm-swatches">
               ${DM_COLORS.map((c, i) => `<button type="button" class="swatch ${i === 0 ? 'active' : ''}" data-color="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}
             </div>
-            <input id="dm-input" placeholder="${esc(t('dm_input_ph'))}" class="grow">
+            <input id="dm-input" placeholder="${esc(t('dm_input_ph'))}" class="grow" autocomplete="off">
             <button id="dm-send" class="btn sm primary" type="button">${icon('send', 'sm')}<span>${esc(t('dm_send'))}</span></button>
+            <button id="a-toggle" class="btn sm outline" type="button" title="${esc(t('audio_gain_title'))}">${icon('sliders', 'sm')}<span>${esc(t('audio_panel_toggle'))}</span></button>
+          </div>
+          <div class="audio-panel" id="a-panel" hidden>
+            <span class="audio-label" title="${esc(t('audio_gain_title'))}">${icon('volume', 'sm')}<span>${esc(t('audio_gain_title'))}</span></span>
+            <input id="a-gain" class="gain-slider" type="range" min="0" max="300" value="100">
+            <span id="a-pct" class="pct">100%</span>
+            <button id="a-reset" class="btn sm outline" type="button" title="${esc(t('audio_reset'))}">100%</button>
+            <label class="switch"><input id="a-loud" type="checkbox"><span class="track"></span><span>${esc(t('audio_loudness'))}</span></label>
           </div>
         </div>
       </div>
@@ -66,6 +100,32 @@ export function renderRoomShell(root) {
           <button class="btn sm primary" type="submit">${icon('send', 'sm')}</button>
         </form>
       </aside>
+    </div>`;
+}
+
+export function renderShortcutsHtml() {
+  const rows = [
+    ['Space / K', t('sc_play')],
+    ['← / →', t('sc_seek5')],
+    ['J / L', t('sc_seek10')],
+    ['↑ / ↓', t('sc_vol')],
+    ['M', t('sc_mute')],
+    ['F', t('sc_fs')],
+    ['T', t('sc_theater')],
+    ['D', t('sc_dm')],
+    ['C', t('sc_focus_dm')],
+    ['P', t('sc_pip')],
+    ['[ / ]', t('sc_speed')],
+    ['0 – 9', t('sc_pct')],
+    ['?', t('sc_help')],
+  ];
+  return `
+    <div class="modal-head">
+      <h3>${esc(t('shortcuts_title'))}</h3>
+      <button class="btn icon-btn ghost" id="sc-close" type="button">${icon('close', 'sm')}</button>
+    </div>
+    <div class="shortcuts-grid">
+      ${rows.map(([k, desc]) => `<div class="sc-row"><kbd>${esc(k)}</kbd><span>${esc(desc)}</span></div>`).join('')}
     </div>`;
 }
 

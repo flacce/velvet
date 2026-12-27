@@ -2,17 +2,31 @@ import { api, getToken } from './api.js';
 import { AudioEnhancer } from './audio.js';
 import { DanmakuRenderer } from './danmaku.js';
 import { t } from './i18n.js';
+import { icon } from './icons.js';
 import { showMediaPickerModal } from './media_picker.js';
 import { detectEngine, engineLabel, MediaPlayer } from './player.js';
-import { appendChatBubble, DM_COLORS, renderMembersList, renderPlaylistPanel, renderRoomShell, updateGainSliderStyle } from './room_view.js';
-import { $, toast } from './ui.js';
+import {
+  appendChatBubble,
+  DM_COLORS,
+  PLAYBACK_RATES,
+  renderMembersList,
+  renderPlaylistPanel,
+  renderRoomShell,
+  renderShortcutsHtml,
+  updateGainSliderStyle,
+} from './room_view.js';
+import { $, closeModal, formatTime, openModal, toast } from './ui.js';
 
 const QN_KEY = 'velvet_bili_qn';
 const CDN_KEY = 'velvet_bili_cdn';
+const VOL_KEY = 'velvet_volume';
+const THEATER_KEY = 'velvet_theater';
 
-function loadPrefNum(key) {
-  const n = Number(localStorage.getItem(key));
-  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+function loadPrefNum(key, fallback = null) {
+  const raw = localStorage.getItem(key);
+  if (raw === null) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
 }
 
 function loadPrefStr(key) {
@@ -20,8 +34,15 @@ function loadPrefStr(key) {
   return v && v.trim() ? v.trim() : null;
 }
 
+function isEditableTarget(el) {
+  if (!el) return false;
+  const tag = (el.tagName || '').toUpperCase();
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+}
+
 export function mountRoomView(root, { roomKey, onLeave }) {
   let ws = null, pingTimer = null, driftTimer = null, heartbeatTimer = null;
+  let idleTimer = null, hudTimer = null, scrubbing = false;
   let rttMs = 0, driftSecs = 0, clockOffsetMs = 0, hasClockOffset = false;
   let mySessionId = null, isHost = false;
   let suppressUntil = 0, pendingRemoteSeek = null;
@@ -29,16 +50,40 @@ export function mountRoomView(root, { roomKey, onLeave }) {
   let members = [], playlist = [], currentMedia = null, resolvedRoomId = roomKey;
   let dmColor = DM_COLORS[0];
   let resolvedQuality = '', resolvedSourceTip = '';
-  let preferredQn = loadPrefNum(QN_KEY);
+  let preferredQn = loadPrefNum(QN_KEY, null);
   let preferredCdn = loadPrefStr(CDN_KEY);
+  let theater = localStorage.getItem(THEATER_KEY) === '1';
 
   renderRoomShell(root);
 
-  const video = $('#r-video', root), player = new MediaPlayer(video);
+  const watchEl = $('#r-watch', root);
+  const stageEl = $('#r-stage', root);
+  const dockEl = $('#r-dock', root);
+  const hudEl = $('#r-hud', root);
+  const video = $('#r-video', root);
+  const player = new MediaPlayer(video);
   const audio = new AudioEnhancer(video);
   const danmaku = new DanmakuRenderer($('#r-dm-canvas', root), video);
   const qnSelect = $('#r-quality', root);
   const cdnSelect = $('#r-cdn', root);
+  const playBtn = $('#c-play', root);
+  const muteBtn = $('#c-mute', root);
+  const volSlider = $('#c-vol', root);
+  const rateSelect = $('#c-rate', root);
+  const fsBtn = $('#c-fs', root);
+  const curEl = $('#c-cur', root);
+  const durEl = $('#c-dur', root);
+  const scrubWrap = $('#r-scrub', root);
+  const scrubFill = $('#r-fill', root);
+  const scrubBuf = $('#r-buf', root);
+  const scrubThumb = $('#r-thumb', root);
+  const scrubTip = $('#r-scrub-tip', root);
+
+  const savedVol = loadPrefNum(VOL_KEY, 1);
+  video.volume = Math.min(1, Math.max(0, savedVol));
+  volSlider.value = String(video.volume);
+  watchEl.classList.toggle('theater', theater);
+
   audio.bindGestureResume();
   danmaku.start();
 
@@ -48,6 +93,206 @@ export function mountRoomView(root, { roomKey, onLeave }) {
   };
   const isSuppressed = () => mediaLoading || switchingStream || performance.now() < suppressUntil;
 
+  const flashHud = (content) => {
+    hudEl.innerHTML = content;
+    hudEl.hidden = false;
+    clearTimeout(hudTimer);
+    hudTimer = setTimeout(() => { hudEl.hidden = true; }, 750);
+  };
+
+  const resetIdle = () => {
+    stageEl.classList.remove('idle');
+    clearTimeout(idleTimer);
+    if (!video.paused && !video.ended && !scrubbing) {
+      idleTimer = setTimeout(() => {
+        if (!dockEl.matches(':hover')) stageEl.classList.add('idle');
+      }, 2600);
+    }
+  };
+  stageEl.addEventListener('pointermove', resetIdle, { passive: true });
+  stageEl.addEventListener('pointerdown', resetIdle, { passive: true });
+  dockEl.addEventListener('pointerenter', () => { clearTimeout(idleTimer); stageEl.classList.remove('idle'); });
+  dockEl.addEventListener('pointerleave', resetIdle);
+
+  const updateDockState = () => {
+    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    const cur = video.currentTime || 0;
+    curEl.textContent = formatTime(cur);
+    durEl.textContent = formatTime(dur);
+    if (!scrubbing && dur > 0) {
+      const pct = Math.min(100, Math.max(0, (cur / dur) * 100));
+      scrubFill.style.width = `${pct}%`;
+      scrubThumb.style.left = `${pct}%`;
+    }
+    if (dur > 0 && video.buffered?.length) {
+      const end = video.buffered.end(video.buffered.length - 1);
+      scrubBuf.style.width = `${Math.min(100, Math.max(0, (end / dur) * 100))}%`;
+    }
+    playBtn.innerHTML = icon(video.paused || video.ended ? 'play' : 'pause', 'sm');
+    muteBtn.innerHTML = icon(video.muted || video.volume === 0 ? 'mute' : 'volume', 'sm');
+    volSlider.value = String(video.muted ? 0 : video.volume);
+    const rateVal = PLAYBACK_RATES.find((r) => Math.abs(r - (video.playbackRate || 1)) < 0.01);
+    if (rateVal) rateSelect.value = String(rateVal);
+    fsBtn.innerHTML = icon(document.fullscreenElement === stageEl ? 'exitfs' : 'fullscreen', 'sm');
+  };
+
+  const togglePlay = () => {
+    if (!currentMedia) return;
+    if (video.paused || video.ended) {
+      video.play().catch(() => {});
+      flashHud(`${icon('play', 'sm')}<span>Play</span>`);
+    } else {
+      video.pause();
+      flashHud(`${icon('pause', 'sm')}<span>Pause</span>`);
+    }
+    resetIdle();
+  };
+
+  const seekBy = (delta) => {
+    if (!currentMedia) return;
+    const dur = Number.isFinite(video.duration) ? video.duration : Infinity;
+    const next = Math.min(dur, Math.max(0, (video.currentTime || 0) + delta));
+    video.currentTime = next;
+    updateDockState();
+    flashHud(`${icon(delta < 0 ? 'rewind' : 'forward', 'sm')}<span>${delta > 0 ? '+' : ''}${delta}s · ${formatTime(next)}</span>`);
+    resetIdle();
+  };
+
+  const setVolume = (v) => {
+    const clamped = Math.min(1, Math.max(0, v));
+    video.volume = clamped;
+    video.muted = clamped === 0;
+    localStorage.setItem(VOL_KEY, String(clamped));
+    updateDockState();
+    flashHud(`${icon(clamped === 0 ? 'mute' : 'volume', 'sm')}<span>${Math.round(clamped * 100)}%</span>`);
+  };
+
+  const toggleMute = () => {
+    video.muted = !video.muted;
+    updateDockState();
+    flashHud(`${icon(video.muted ? 'mute' : 'volume', 'sm')}<span>${t(video.muted ? 'hud_muted' : 'hud_unmuted')}</span>`);
+  };
+
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement === stageEl) await document.exitFullscreen();
+      else await stageEl.requestFullscreen();
+    } catch { /* ignore */ }
+    updateDockState();
+  };
+
+  const toggleTheater = () => {
+    theater = !theater;
+    watchEl.classList.toggle('theater', theater);
+    localStorage.setItem(THEATER_KEY, theater ? '1' : '0');
+  };
+
+  const togglePip = async () => {
+    try {
+      if (document.pictureInPictureElement) await document.exitPictureInPicture();
+      else if (document.pictureInPictureEnabled && currentMedia) await video.requestPictureInPicture();
+    } catch { /* ignore */ }
+  };
+
+  const stepRate = (delta) => {
+    const cur = video.playbackRate || 1;
+    let idx = PLAYBACK_RATES.findIndex((r) => Math.abs(r - cur) < 0.05);
+    if (idx < 0) idx = 2;
+    const next = PLAYBACK_RATES[Math.min(PLAYBACK_RATES.length - 1, Math.max(0, idx + delta))];
+    video.playbackRate = next;
+    updateDockState();
+    flashHud(`<span>${next}×</span>`);
+  };
+
+  playBtn.onclick = togglePlay;
+  $('#c-back10', root).onclick = () => seekBy(-10);
+  $('#c-fwd10', root).onclick = () => seekBy(10);
+  muteBtn.onclick = toggleMute;
+  volSlider.oninput = (e) => {
+    const v = Number(e.target.value);
+    video.volume = v;
+    video.muted = v === 0;
+    localStorage.setItem(VOL_KEY, String(v));
+    updateDockState();
+  };
+  rateSelect.onchange = () => {
+    const r = Number(rateSelect.value);
+    if (Number.isFinite(r) && r > 0) {
+      video.playbackRate = r;
+      flashHud(`<span>${r}×</span>`);
+    }
+  };
+  $('#c-pip', root).onclick = togglePip;
+  $('#c-theater', root).onclick = toggleTheater;
+  fsBtn.onclick = toggleFullscreen;
+  document.addEventListener('fullscreenchange', updateDockState);
+
+  const openShortcuts = () => {
+    const box = openModal(renderShortcutsHtml(), false);
+    const closeBtn = $('#sc-close', box);
+    if (closeBtn) closeBtn.onclick = closeModal;
+  };
+  $('#r-shortcuts-btn', root).onclick = openShortcuts;
+
+  // Click stage to play/pause, double-click for fullscreen
+  let clickTimer = null;
+  stageEl.addEventListener('click', (e) => {
+    if (e.target.closest('.player-dock') || e.target.closest('.empty')) return;
+    if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; return; }
+    clickTimer = setTimeout(() => { clickTimer = null; togglePlay(); }, 210);
+  });
+  stageEl.addEventListener('dblclick', (e) => {
+    if (e.target.closest('.player-dock') || e.target.closest('.empty')) return;
+    clearTimeout(clickTimer);
+    clickTimer = null;
+    toggleFullscreen();
+  });
+
+  // Scrub bar drag & hover preview
+  const scrubPosFromEvent = (e) => {
+    const rect = scrubWrap.getBoundingClientRect();
+    if (!rect.width) return 0;
+    return Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+  };
+  scrubWrap.addEventListener('pointermove', (e) => {
+    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    if (!dur) return;
+    const ratio = scrubPosFromEvent(e);
+    scrubTip.textContent = formatTime(ratio * dur);
+    scrubTip.style.left = `${ratio * 100}%`;
+    scrubTip.hidden = false;
+    if (scrubbing) {
+      scrubFill.style.width = `${ratio * 100}%`;
+      scrubThumb.style.left = `${ratio * 100}%`;
+    }
+  });
+  scrubWrap.addEventListener('pointerleave', () => { if (!scrubbing) scrubTip.hidden = true; });
+  scrubWrap.addEventListener('pointerdown', (e) => {
+    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    if (!dur) return;
+    scrubbing = true;
+    scrubWrap.classList.add('dragging');
+    scrubWrap.setPointerCapture(e.pointerId);
+    const ratio = scrubPosFromEvent(e);
+    scrubFill.style.width = `${ratio * 100}%`;
+    scrubThumb.style.left = `${ratio * 100}%`;
+  });
+  scrubWrap.addEventListener('pointerup', (e) => {
+    if (!scrubbing) return;
+    scrubbing = false;
+    scrubWrap.classList.remove('dragging');
+    scrubTip.hidden = true;
+    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    if (dur > 0) {
+      const target = scrubPosFromEvent(e) * dur;
+      video.currentTime = target;
+      updateDockState();
+    }
+  });
+
+  // Audio enhancer collapsible toggle
+  const audioPanel = $('#a-panel', root);
+  $('#a-toggle', root).onclick = () => { audioPanel.hidden = !audioPanel.hidden; };
   const gainEl = $('#a-gain', root), pctEl = $('#a-pct', root), loudEl = $('#a-loud', root);
   const syncAudioUI = () => {
     loudEl.checked = audio.prefs.loudness;
@@ -62,9 +307,10 @@ export function mountRoomView(root, { roomKey, onLeave }) {
   };
   $('#a-reset', root).onclick = () => { audio.reset(); syncAudioUI(); };
 
-  $('#dm-on', root).checked = danmaku.prefs.enabled;
+  const dmOnEl = $('#dm-on', root);
+  dmOnEl.checked = danmaku.prefs.enabled;
   $('#dm-op', root).value = danmaku.prefs.opacity;
-  $('#dm-on', root).onchange = (e) => danmaku.setEnabled(e.target.checked);
+  dmOnEl.onchange = (e) => danmaku.setEnabled(e.target.checked);
   $('#dm-op', root).oninput = (e) => danmaku.setOpacity(e.target.value);
   root.querySelectorAll('#dm-swatches .swatch').forEach((sw) => {
     sw.onclick = () => {
@@ -72,6 +318,52 @@ export function mountRoomView(root, { roomKey, onLeave }) {
       root.querySelectorAll('#dm-swatches .swatch').forEach((x) => x.classList.toggle('active', x === sw));
     };
   });
+
+  // Global keyboard shortcuts for watch room
+  const onKeyDown = (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Escape') {
+      if (isEditableTarget(document.activeElement)) document.activeElement.blur();
+      return;
+    }
+    if (isEditableTarget(document.activeElement)) return;
+    if (!$('#modal-host')?.hidden && e.key !== '?') return;
+
+    const k = e.key;
+    if (k === ' ' || k === 'k' || k === 'K') { e.preventDefault(); togglePlay(); }
+    else if (k === 'ArrowLeft') { e.preventDefault(); seekBy(e.shiftKey ? -10 : -5); }
+    else if (k === 'ArrowRight') { e.preventDefault(); seekBy(e.shiftKey ? 10 : 5); }
+    else if (k === 'j' || k === 'J') { e.preventDefault(); seekBy(-10); }
+    else if (k === 'l' || k === 'L') { e.preventDefault(); seekBy(10); }
+    else if (k === 'ArrowUp') { e.preventDefault(); setVolume(video.volume + 0.05); }
+    else if (k === 'ArrowDown') { e.preventDefault(); setVolume(video.volume - 0.05); }
+    else if (k === 'm' || k === 'M') { e.preventDefault(); toggleMute(); }
+    else if (k === 'f' || k === 'F') { e.preventDefault(); toggleFullscreen(); }
+    else if (k === 't' || k === 'T') { e.preventDefault(); toggleTheater(); }
+    else if (k === 'p' || k === 'P') { e.preventDefault(); togglePip(); }
+    else if (k === 'd' || k === 'D') {
+      e.preventDefault();
+      const next = !danmaku.prefs.enabled;
+      danmaku.setEnabled(next);
+      dmOnEl.checked = next;
+      flashHud(`<span>${t(next ? 'hud_dm_on' : 'hud_dm_off')}</span>`);
+    }
+    else if (k === 'c' || k === 'C') { e.preventDefault(); $('#dm-input', root)?.focus(); }
+    else if (k === '[') { e.preventDefault(); stepRate(-1); }
+    else if (k === ']') { e.preventDefault(); stepRate(1); }
+    else if (k === '?' || (k === '/' && e.shiftKey)) {
+      e.preventDefault();
+      if ($('#modal-host')?.hidden) openShortcuts();
+      else closeModal();
+    } else if (/^[0-9]$/.test(k) && Number.isFinite(video.duration) && video.duration > 0) {
+      e.preventDefault();
+      const pct = Number(k) * 0.1;
+      video.currentTime = video.duration * pct;
+      updateDockState();
+      flashHud(`<span>${Math.round(pct * 100)}% · ${formatTime(video.currentTime)}</span>`);
+    }
+  };
+  document.addEventListener('keydown', onKeyDown);
 
   root.querySelectorAll('.tabs button').forEach((b) => {
     b.onclick = () => {
@@ -150,10 +442,10 @@ export function mountRoomView(root, { roomKey, onLeave }) {
     suppressFor(800);
     if (hardSync && Math.abs(drift) > 2.0) {
       pendingRemoteSeek = target;
-      try { video.currentTime = target; } catch { /* ignore before seekable */ }
+      try { video.currentTime = target; } catch { /* ignore */ }
     } else if (!hardSync && Math.abs(drift) > 2.0) {
       pendingRemoteSeek = target;
-      try { video.currentTime = target; } catch { /* ignore before seekable */ }
+      try { video.currentTime = target; } catch { /* ignore */ }
     } else if (!hardSync && st.playing && Math.abs(drift) >= 0.35 && Math.abs(drift) <= 2.0) {
       const nudge = drift > 0 ? rate * 0.94 : rate * 1.06;
       if (Math.abs(video.playbackRate - nudge) > 0.005) video.playbackRate = nudge;
@@ -162,6 +454,7 @@ export function mountRoomView(root, { roomKey, onLeave }) {
     }
     if (st.playing && video.paused) video.play().catch(() => {});
     if (!st.playing && !video.paused) video.pause();
+    updateDockState();
   };
 
   const resolvePayload = (media, override = {}) => {
@@ -199,6 +492,7 @@ export function mountRoomView(root, { roomKey, onLeave }) {
       mediaLoading = false;
       switchingStream = false;
       player.detach();
+      updateDockState();
       return;
     }
 
@@ -240,16 +534,20 @@ export function mountRoomView(root, { roomKey, onLeave }) {
         if (restorePlaying) video.play().catch(() => {});
         else video.pause();
       } else if (roomState) {
-        const target = computeTargetPos(roomState);
+        const rawTarget = computeTargetPos(roomState);
+        const maxDur = Number.isFinite(video.duration) && video.duration > 1 ? video.duration - 0.5 : Infinity;
+        const target = Math.min(rawTarget, maxDur);
         if (target > 0.2) {
           pendingRemoteSeek = target;
           try { video.currentTime = target; } catch { /* ignore */ }
+          if (!roomState.playing) toast(t('resumed_at', { t: formatTime(target) }));
         }
         if (roomState.playback_rate && video.playbackRate !== roomState.playback_rate) {
           video.playbackRate = roomState.playback_rate;
         }
         if (roomState.playing) video.play().catch(() => {});
       }
+      updateDockState();
 
       if (!isSwitch) {
         const [roomDm, extDm] = await Promise.all([
@@ -266,6 +564,7 @@ export function mountRoomView(root, { roomKey, onLeave }) {
       if (seq === loadSeq) {
         mediaLoading = false;
         switchingStream = false;
+        resetIdle();
       }
     }
   };
@@ -302,21 +601,37 @@ export function mountRoomView(root, { roomKey, onLeave }) {
     }
     if (triggeredBy && mySessionId && triggeredBy === mySessionId) {
       applyDriftDisplay(computeTargetPos(st));
+      updateDockState();
       return;
     }
     applyStateToVideo(st, true);
   };
 
-  video.onplay = () => { if (!isSuppressed()) sendWs({ type: 'play', position_secs: video.currentTime }); };
-  video.onpause = () => { if (!isSuppressed()) sendWs({ type: 'pause', position_secs: video.currentTime }); };
+  video.onplay = () => {
+    updateDockState();
+    resetIdle();
+    if (!isSuppressed()) sendWs({ type: 'play', position_secs: video.currentTime });
+  };
+  video.onpause = () => {
+    updateDockState();
+    resetIdle();
+    if (!isSuppressed()) sendWs({ type: 'pause', position_secs: video.currentTime });
+  };
   video.onseeked = () => {
+    updateDockState();
     if (pendingRemoteSeek != null && Math.abs((video.currentTime || 0) - pendingRemoteSeek) < 1.5) {
       pendingRemoteSeek = null;
       return;
     }
     if (!isSuppressed()) sendWs({ type: 'seek', position_secs: video.currentTime });
   };
-  video.onratechange = () => { if (!isSuppressed()) sendWs({ type: 'set_rate', playback_rate: video.playbackRate }); };
+  video.onratechange = () => {
+    updateDockState();
+    if (!isSuppressed()) sendWs({ type: 'set_rate', playback_rate: video.playbackRate });
+  };
+  video.addEventListener('timeupdate', updateDockState, { passive: true });
+  video.addEventListener('progress', updateDockState, { passive: true });
+  video.addEventListener('durationchange', updateDockState, { passive: true });
   video.onerror = () => {
     if (video.getAttribute('src')) toast(t('video_play_error'), true);
   };
@@ -434,10 +749,26 @@ export function mountRoomView(root, { roomKey, onLeave }) {
 
   refreshRoom(roomKey).then((d) => connectWs(d.room.id)).catch((e) => toast(e.message, true));
 
+  const persistOnLeave = () => {
+    if (!mediaLoading && currentMedia && (video.currentTime || 0) > 0 && ws?.readyState === 1) {
+      sendWs({
+        type: 'sync_update',
+        position_secs: video.currentTime || 0,
+        playing: false,
+        playback_rate: video.playbackRate || 1,
+      });
+    }
+  };
+
   const cleanup = () => {
+    persistOnLeave();
     clearInterval(pingTimer);
     clearInterval(heartbeatTimer);
     clearInterval(driftTimer);
+    clearTimeout(idleTimer);
+    clearTimeout(hudTimer);
+    document.removeEventListener('keydown', onKeyDown);
+    document.removeEventListener('fullscreenchange', updateDockState);
     ws?.close();
     danmaku.stop();
     player.detach();

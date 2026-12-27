@@ -658,12 +658,31 @@ impl RoomChannel {
 
     /// Directly replaces the room's active media item (e.g. from REST APIs).
     pub fn set_media_system(&self, media: Option<MediaItem>) {
+        self.restore_playback_system(media, 0.0, 1.0);
+    }
+
+    /// Restores room media and persisted playback position/rate (paused) without a member trigger.
+    pub fn restore_playback_system(
+        &self,
+        media: Option<MediaItem>,
+        position_secs: f64,
+        playback_rate: f64,
+    ) {
         let now_ms = now_unix_ms();
+        let safe_pos = if position_secs.is_finite() && position_secs > 0.0 {
+            position_secs
+        } else {
+            0.0
+        };
+        let safe_rate = if playback_rate.is_finite() {
+            playback_rate.clamp(MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE)
+        } else {
+            1.0
+        };
         let broadcast_msg = {
             let mut st = self.state.lock();
-            let rate = st.playback.playback_rate;
             st.playback.media = media.clone();
-            st.advance_playback(false, 0.0, rate, now_ms);
+            st.advance_playback(false, safe_pos, safe_rate, now_ms);
             WsServerMsg::MediaChanged {
                 media,
                 state: st.playback.clone(),

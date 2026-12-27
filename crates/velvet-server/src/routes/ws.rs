@@ -7,6 +7,7 @@ use axum::extract::{Path, State};
 use axum::response::Response;
 use chrono::Utc;
 use futures_util::{SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
 use velvet_common::{DanmakuItem, WsClientMsg, WsServerMsg};
 use velvet_realtime::{RoomChannel, now_unix_ms};
 use tokio::sync::broadcast::error::RecvError;
@@ -15,6 +16,42 @@ use uuid::Uuid;
 
 use crate::auth_mw::AuthUser;
 use crate::state::{ApiError, AppState};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PersistedPlayback {
+    media_id: Option<Uuid>,
+    position_secs: f64,
+    playback_rate: f64,
+    updated_at_ms: i64,
+}
+
+fn playback_meta_key(room_id: Uuid) -> String {
+    format!("room_playback:{room_id}")
+}
+
+async fn load_persisted_playback(state: &AppState, room_id: Uuid) -> Option<PersistedPlayback> {
+    let raw = state.storage.get_meta(&playback_meta_key(room_id)).await.ok()??;
+    serde_json::from_str::<PersistedPlayback>(&raw).ok()
+}
+
+async fn persist_playback_snapshot(state: &AppState, room_id: Uuid, channel: &RoomChannel) {
+    let snap = channel.snapshot_state();
+    let now_ms = now_unix_ms();
+    let projected = snap.projected_position(now_ms);
+    let record = PersistedPlayback {
+        media_id: snap.media.map(|m| m.id),
+        position_secs: if projected.is_finite() && projected > 0.0 {
+            projected
+        } else {
+            0.0
+        },
+        playback_rate: snap.playback_rate,
+        updated_at_ms: now_ms,
+    };
+    if let Ok(json) = serde_json::to_string(&record) {
+        let _ = state.storage.set_meta(&playback_meta_key(room_id), &json).await;
+    }
+}
 
 pub async fn ws_room_handler(
     ws: WebSocketUpgrade,
@@ -32,7 +69,13 @@ pub async fn ws_room_handler(
         && let Some(current_id) = room.current_media_id
         && let Ok(Some(item)) = state.storage.get_playlist_item(current_id).await
     {
-        channel.set_media_system(Some(item.media));
+        let (pos, rate) = match load_persisted_playback(&state, room.id).await {
+            Some(saved) if saved.media_id == Some(item.media.id) => {
+                (saved.position_secs, saved.playback_rate)
+            }
+            _ => (0.0, 1.0),
+        };
+        channel.restore_playback_system(Some(item.media), pos, rate);
     }
 
     Ok(ws.on_upgrade(move |socket| async move {
@@ -84,13 +127,26 @@ async fn drive_room_ws(
                     Some(Ok(Message::Text(text))) => {
                         match serde_json::from_str::<WsClientMsg>(&text) {
                             Ok(mut client_msg) => {
+                                let should_persist = matches!(
+                                    client_msg,
+                                    WsClientMsg::Play { .. }
+                                        | WsClientMsg::Pause { .. }
+                                        | WsClientMsg::Seek { .. }
+                                        | WsClientMsg::SetRate { .. }
+                                        | WsClientMsg::SetMedia { .. }
+                                        | WsClientMsg::SyncUpdate { .. }
+                                );
                                 handle_persistence_hooks(&state, &channel, room_id, user_id, &username, &mut client_msg).await;
                                 for reply in channel.handle_message(session_id, client_msg) {
                                     if send_sink_json(&mut ws_tx, &reply).await.is_err() {
+                                        persist_playback_snapshot(&state, room_id, &channel).await;
                                         channel.leave(session_id);
                                         state.hub.remove_if_empty(&room_key);
                                         return;
                                     }
+                                }
+                                if should_persist {
+                                    persist_playback_snapshot(&state, room_id, &channel).await;
                                 }
                             }
                             Err(err) => {
@@ -143,6 +199,7 @@ async fn drive_room_ws(
         }
     }
 
+    persist_playback_snapshot(&state, room_id, &channel).await;
     channel.leave(session_id);
     state.hub.remove_if_empty(&room_key);
 }
