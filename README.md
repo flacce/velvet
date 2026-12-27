@@ -4,15 +4,16 @@ Lightweight, single-binary private synchronized watch-together cinema built in N
 
 ## Architecture
 
-The workspace is organized into 6 focused crates under `crates/`:
+The workspace is organized into 6 backend/shared crates plus a standalone Leptos WASM frontend crate under `crates/`:
 
 | Crate | Responsibility |
 | --- | --- |
 | `velvet-common` | Shared domain models, `AppError` / `HttpStatus`, `MediaProvider` trait, WebSocket protocol (`WsClientMsg` / `WsServerMsg`), and REST DTOs. |
 | `velvet-storage` | Async SQLite WAL storage (`sqlx`), Argon2id password hashing, HS256 JWT (`jsonwebtoken`), CRUD repositories, and `BTreeMap` danmaku timeline index. |
-| `velvet-providers` | Media providers (`local`, `alist`, `direct`, `bilibili`), Bilibili WBI signing + `buvid3`/`buvid4` caching + DASH multi-quality + PiliPlus-style CDN switcher + pure-Rust MPD generator + native XML danmaku decoder, magic-bytes container sniffer, FFmpeg lossless fMP4 remuxing, and subtitle extraction. |
-| `velvet-realtime` | `DashMap`-backed `RoomHub`, `RoomChannel` playback state machine with RTT-aware position projection, Axum WebSocket fan-out, and HTTP `206 Partial Content` local/upstream streaming proxy (256 KiB chunks). |
-| `velvet-webui` | Compile-time embedded ES2024 WebUI + lazy-loaded vendor players (`hls.js`, `mpegts.js`, `dash.js`) pre-compressed with Brotli/Gzip and SHA-256 `ETag`, NTP clock-offset sync engine, offscreen-sprite danmaku canvas renderer, lazy Web Audio enhancer, and SPA fallback. |
+| `velvet-providers` | Media providers (`local`, `alist`, `direct`, `bilibili`), Bilibili WBI signing + `buvid3`/`buvid4` caching + DASH multi-quality + CDN switcher + **recommended feed / watch history / BSB SponsorBlock (`bsb.prts.cc`)** + pure-Rust MPD generator + native XML danmaku decoder, magic-bytes container sniffer, FFmpeg lossless fMP4 remuxing, and subtitle extraction. |
+| `velvet-realtime` | `DashMap`-backed `RoomHub`, `RoomChannel` playback state machine with **monotonic `Instant` clock anchor**, **`tokio::sync::watch<PlaybackState>`** decoupling, **zero-copy `Utf8Bytes` WebSocket fan-out**, RTT-aware position projection, and HTTP `206 Partial Content` local/upstream streaming proxy (256 KiB chunks). |
+| `velvet-frontend` | Pure-Rust **Leptos `0.8` CSR (WASM)** frontend (`room/{mod,state,ws,player,sidebar,bili_feed}.rs`) with mobile danmaku toggle, BSB SponsorBlock auto-skip toggle, `revision` guard, NTP min-RTT filter, smooth `±3%` rate-nudge sync, and thin `media_bridge.js` bindings. |
+| `velvet-webui` | Compile-time embedded assets (`velvet-frontend` WASM bundle + `css/` + `vendor/` + thin `js/{audio,danmaku,player}.js` bridges) pre-compressed with Brotli/Gzip, SHA-256 `ETag`, and SPA fallback. |
 | `velvet-server` | Single-binary CLI (`velvet`) wiring Axum `0.8.9`, `moka` resolve/MPD/segment caches, CORS/Trace/JWT middleware, REST + WS routes, and graceful `SIGINT`/`SIGTERM` shutdown. |
 
 ## Nightly Rust Features Used
@@ -61,6 +62,8 @@ The **片源管理** modal is organized into 3 dedicated tabs: **`哔哩哔哩�
    - **Offline QR login** and **Cookie / PiliPlus JSON import** (supports single- or multi-account PiliPlus JSON auto-import).
    - Caches `buvid3`/`buvid4` (`/x/frontend/finger/spi`) and signs `/x/player/wbi/playurl` (`fnval=4048&fourk=1`) requests with WBI `w_rid`/`wts` keys from `/x/web-interface/nav`.
    - **DASH multi-quality & PiliPlus-style manual CDN selection**: Serves pure-Rust MPEG-DASH MPDs via `/api/media/mpd/{token}` and proxies segments via `/api/media/segment/{token}` backed by `moka` caches. Prefers H.264 (`avc1`) over HEVC/AV1 for broad hardware decoding; exposes live quality (`#r-quality`) and CDN node (`#r-cdn`) selectors in the room status bar (persisted in `localStorage`) with automatic `os=mcdn` / PCDN avoidance.
+   - **Recommended feed & Watch history** (`GET /api/providers/{id}/bilibili/rcmd`, `GET /api/providers/{id}/bilibili/history`) with **decoupled Feed / Playback accounts** (browse recommendations/history with one account, bind a VIP account to `MediaItem.provider_id` so all room viewers stream via the same server-side proxy without exposing cookies).
+   - **BSB SponsorBlock auto-skip** (`GET /api/media/sponsor` backed by `https://bsb.prts.cc/api/skipSegments`) with an in-player **跳广告 / Skip** toggle.
    - Automatically fetches and decodes native Bilibili XML danmaku (`comment.bilibili.com/{cid}.xml` / `dm/list.so`, plain/raw-deflate/zlib) via `GET /api/media/danmaku`.
    - Reports resolved quality label alongside live `<video>` pixel dimensions in the room status bar.
 2. **`alist`**: OpenList/AList API v3 client with single-step **登录并添加**, SHA-256 hash login fallback, optional 2FA OTP, direct token support, and `401` cache refresh.
@@ -78,6 +81,12 @@ The **片源管理** modal is organized into 3 dedicated tabs: **`哔哩哔哩�
 ## Build & Test
 
 ```bash
+# Build Leptos WASM frontend and embed into velvet-webui
+(cd crates/velvet-frontend && trunk build --release)
+cp crates/velvet-frontend/dist/index.html crates/velvet-webui/assets/index.html
+cp crates/velvet-frontend/dist/media_bridge.js crates/velvet-webui/assets/media_bridge.js
+cp crates/velvet-frontend/dist/velvet-frontend-*.{js,wasm} crates/velvet-webui/assets/
+
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build --release --bin velvet

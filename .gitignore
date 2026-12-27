@@ -1,6 +1,8 @@
 /target
 /crates/velvet-frontend/target
 /crates/velvet-frontend/dist
+/crates/velvet-webui/assets/*.wasm
+/crates/velvet-webui/assets/velvet-frontend-*.js
 *.db
 *.db-shm
 *.db-wal

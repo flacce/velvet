@@ -68,10 +68,28 @@ jobs:
       - name: Install Nightly Rust
         uses: dtolnay/rust-toolchain@nightly
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.target }}, wasm32-unknown-unknown
+
+      - name: Install Trunk
+        shell: bash
+        run: |
+          TRUNK_VER="0.22.3"
+          curl -fsSL "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VER}/trunk-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C /usr/local/bin trunk
+          trunk --version
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
+
+      - name: Build Leptos WASM frontend & embed into velvet-webui
+        shell: bash
+        run: |
+          (cd crates/velvet-frontend && trunk build --release)
+          rm -f crates/velvet-webui/assets/*.wasm crates/velvet-webui/assets/velvet-frontend-*.js
+          cp crates/velvet-frontend/dist/index.html crates/velvet-webui/assets/index.html
+          cp crates/velvet-frontend/dist/media_bridge.js crates/velvet-webui/assets/media_bridge.js
+          cp crates/velvet-frontend/dist/velvet-frontend-*.js crates/velvet-webui/assets/
+          cp crates/velvet-frontend/dist/velvet-frontend-*.wasm crates/velvet-webui/assets/
+          ls -lh crates/velvet-webui/assets/
 
       - name: Build release binary
         run: cargo build --release --bin velvet --target ${{ matrix.target }}

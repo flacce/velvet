@@ -9,7 +9,7 @@ use crate::bridge::{
 };
 use crate::i18n::use_lang;
 use crate::icons::icon;
-use crate::storage::{format_time, set_str, THEATER_KEY, VOL_KEY};
+use crate::storage::{format_time, set_str, SKIP_SPONSOR_KEY, THEATER_KEY, VOL_KEY};
 
 use super::state::{video_el, RoomCtx, DM_COLORS, PLAYBACK_RATES};
 
@@ -245,6 +245,16 @@ pub fn ComposerBar(ctx: RoomCtx) -> impl IntoView {
                     {icon("send", true)}
                     <span>{move || lang.get().pick("发送", "Send")}</span>
                 </button>
+                <label class="switch" title=move || lang.get().pick("空降助手自动跳过广告 (bsb.prts.cc)", "Auto-skip sponsor segments (BSB)")>
+                    <input type="checkbox" prop:checked=move || ctx.skip_sponsor.get()
+                           on:change=move |ev| {
+                               let on = event_target_checked(&ev);
+                               ctx.skip_sponsor.set(on);
+                               set_str(SKIP_SPONSOR_KEY, if on { "1" } else { "0" });
+                           } />
+                    <span class="track"></span>
+                    <span>{move || lang.get().pick("跳广告", "Skip")}</span>
+                </label>
                 <button class="btn sm outline" type="button" on:click=move |_| ctx.audio_open.update(|v| *v = !*v)>
                     {icon("sliders", true)}
                     <span>{move || lang.get().pick("音效", "Audio")}</span>
