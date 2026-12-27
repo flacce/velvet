@@ -302,6 +302,28 @@ pub struct MediaItem {
     pub sniff: Option<SniffResult>,
 }
 
+/// Selectable video quality tier returned by a provider (e.g. Bilibili DASH).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MediaQualityOption {
+    pub id: u32,
+    pub label: String,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub codec: Option<String>,
+    #[serde(default)]
+    pub frame_rate: Option<String>,
+}
+
+/// Selectable CDN node option returned by a provider (e.g. Bilibili PiliPlus CDN list).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MediaCdnOption {
+    pub id: String,
+    pub label: String,
+}
+
 /// Resolved playback target returned by a [`crate::MediaProvider`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ResolvedMedia {
@@ -326,6 +348,18 @@ pub struct ResolvedMedia {
     pub title: Option<String>,
     /// Optional duration (seconds) discovered during resolution.
     pub duration_secs: Option<f64>,
+    /// Available quality tiers for adaptive/selectable streams.
+    #[serde(default)]
+    pub qualities: Vec<MediaQualityOption>,
+    /// Currently selected quality ID when applicable.
+    #[serde(default)]
+    pub active_quality: Option<u32>,
+    /// Available CDN nodes for selectable streams.
+    #[serde(default)]
+    pub cdns: Vec<MediaCdnOption>,
+    /// Currently selected CDN node ID when applicable.
+    #[serde(default)]
+    pub active_cdn: Option<String>,
 }
 
 /// Playlist entry inside a room.

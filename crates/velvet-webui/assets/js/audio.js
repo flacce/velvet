@@ -41,15 +41,22 @@ export class AudioEnhancer {
     return { ...this.#prefs };
   }
 
+  #needsProcessing() {
+    return this.#prefs.gainPct !== 100 || this.#prefs.loudness === true;
+  }
+
   bindGestureResume() {
     if (this.#gestureBound) return;
     this.#gestureBound = true;
-    const resume = () => this.ensureContext();
+    const resume = () => {
+      if (this.#ctx || this.#needsProcessing()) this.ensureContext();
+    };
     this.#video.addEventListener('play', resume, { passive: true });
     window.addEventListener('pointerdown', resume, { once: true, passive: true });
   }
 
   ensureContext() {
+    if (!this.#ctx && !this.#needsProcessing()) return;
     if (!this.#ctx) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return;
@@ -75,12 +82,14 @@ export class AudioEnhancer {
   setGainPct(pct) {
     this.#prefs.gainPct = Math.min(300, Math.max(0, Math.round(Number(pct) || 0)));
     savePrefs(this.#prefs);
+    if (this.#needsProcessing()) this.ensureContext();
     this.#applyGraph();
   }
 
   setLoudness(enabled) {
     this.#prefs.loudness = Boolean(enabled);
     savePrefs(this.#prefs);
+    if (this.#needsProcessing()) this.ensureContext();
     this.#applyGraph();
   }
 

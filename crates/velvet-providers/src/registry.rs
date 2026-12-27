@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     AlistLoginResult, AlistProvider, BiliAccountInfo, BiliQrCode, BiliQrPollResult,
-    BilibiliProvider, DirectProvider, LocalProvider,
+    BiliResolveOutput, BilibiliProvider, DirectProvider, LocalProvider,
 };
 
 /// Holds all built-in media providers and dispatches requests by [`ProviderConfig::kind`].
@@ -104,5 +104,18 @@ impl ProviderRegistry {
         target: &str,
     ) -> AppResult<Vec<DanmakuItem>> {
         self.bilibili.fetch_danmaku(config, target).await
+    }
+
+    /// Resolves a Bilibili target with optional quality (`qn`) and CDN selection.
+    pub async fn bilibili_resolve_with_options(
+        &self,
+        config: &ProviderConfig,
+        target: &str,
+        requested_qn: Option<u32>,
+        requested_cdn: Option<&str>,
+    ) -> AppResult<BiliResolveOutput> {
+        self.bilibili
+            .resolve_with_options(config, target, requested_qn, requested_cdn)
+            .await
     }
 }

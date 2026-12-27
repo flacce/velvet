@@ -82,6 +82,8 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/media/browse", get(media::browse_media))
         .route("/media/resolve", post(media::resolve_media))
+        .route("/media/mpd/{token}", get(media::mpd_media))
+        .route("/media/segment/{token}", get(media::segment_media))
         .route("/media/stream", get(media::stream_media))
         .route("/media/remux", get(media::remux_media))
         .route("/media/subtitle", get(media::subtitle_media))

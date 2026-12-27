@@ -89,6 +89,16 @@ export class MediaPlayer {
       await loadVendor('/vendor/dash-5.3.0.min.js');
       if (window.dashjs) {
         this.#dash = window.dashjs.MediaPlayer().create();
+        this.#dash.updateSettings({
+          streaming: {
+            abr: { autoSwitchBitrate: { video: true, audio: true } },
+            buffer: {
+              fastSwitchEnabled: true,
+              stableBufferTime: 12,
+              bufferTimeAtTopQuality: 20,
+            },
+          },
+        });
         this.#dash.initialize(this.#video, url, false);
         return;
       }

@@ -151,6 +151,10 @@ impl LocalProvider {
             use_proxy,
             title,
             duration_secs: None,
+            qualities: Vec::new(),
+            active_quality: None,
+            cdns: Vec::new(),
+            active_cdn: None,
         })
     }
 }

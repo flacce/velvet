@@ -5,21 +5,25 @@ use std::path::PathBuf;
 
 use axum::Json;
 use axum::body::Body;
-use axum::extract::{Query, State};
+use axum::extract::{Path as AxumPath, Query, State};
 use axum::response::Response;
 use http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use serde::Deserialize;
 use velvet_common::{
-    AppError, BrowseMediaQuery, BrowseMediaResponse, DanmakuListResponse, PlaybackEngineHint,
-    ProviderConfig, ProviderKind, ResolveMediaRequest, ResolveMediaResponse,
+    AppError, BrowseMediaQuery, BrowseMediaResponse, ContainerFormat, DanmakuListResponse,
+    PlaybackEngineHint, ProviderConfig, ProviderKind, ResolveMediaRequest, ResolveMediaResponse,
+    ResolvedMedia, SniffResult,
 };
-use velvet_providers::{LocalProvider, RemuxOptions, convert_srt_to_vtt, extract_subtitle_vtt, spawn_remux};
+use velvet_providers::{
+    BiliResolveOutput, LocalProvider, RemuxOptions, build_dash_mpd, convert_srt_to_vtt,
+    extract_subtitle_vtt, spawn_remux,
+};
 use velvet_realtime::{proxy_http_stream, serve_local_file_range_with_type};
 use uuid::Uuid;
 
 use crate::auth_mw::AuthUser;
-use crate::state::{ApiError, ApiResult, AppState};
+use crate::state::{ApiError, ApiResult, AppState, CachedSegmentTarget};
 
 #[derive(Debug, Deserialize)]
 pub struct MediaTargetQuery {
@@ -28,6 +32,8 @@ pub struct MediaTargetQuery {
     pub target: String,
     pub seek: Option<f64>,
     pub stream: Option<usize>,
+    pub qn: Option<u32>,
+    pub cdn: Option<String>,
 }
 
 pub async fn browse_media(
@@ -46,6 +52,23 @@ pub async fn browse_media(
     }))
 }
 
+fn resolve_cache_key(
+    cfg: &ProviderConfig,
+    target: &str,
+    qn: Option<u32>,
+    cdn: Option<&str>,
+) -> String {
+    format!(
+        "{}|{}|{}|{}|{}|{}",
+        cfg.id,
+        cfg.updated_at.timestamp_millis(),
+        cfg.kind.as_str(),
+        target.trim(),
+        qn.map(|v| v.to_string()).unwrap_or_default(),
+        cdn.unwrap_or_default()
+    )
+}
+
 pub async fn resolve_media(
     State(state): State<AppState>,
     _auth: AuthUser,
@@ -54,9 +77,106 @@ pub async fn resolve_media(
     let cfg = state
         .resolve_provider_config(req.provider_id, req.provider_kind, &req.target)
         .await?;
-    let mut resolved = state.providers.resolve(&cfg, &req.target).await?;
 
-    let qs = encode_media_qs(req.provider_id, Some(cfg.kind), &req.target);
+    let mut resolved = if cfg.kind == ProviderKind::Bilibili {
+        match state
+            .providers
+            .bilibili_resolve_with_options(&cfg, &req.target, req.quality, req.cdn.as_deref())
+            .await?
+        {
+            BiliResolveOutput::Dash(dash) => {
+                let video_tok = Uuid::new_v4().to_string();
+                let video_proxy = format!("/api/media/segment/{video_tok}");
+                state
+                    .segment_cache
+                    .insert(
+                        video_tok,
+                        CachedSegmentTarget {
+                            url: dash.video.url.clone(),
+                            headers: dash.headers.clone(),
+                        },
+                    )
+                    .await;
+
+                let audio_proxy = if let Some(ref audio) = dash.audio {
+                    let audio_tok = Uuid::new_v4().to_string();
+                    let url = format!("/api/media/segment/{audio_tok}");
+                    state
+                        .segment_cache
+                        .insert(
+                            audio_tok,
+                            CachedSegmentTarget {
+                                url: audio.url.clone(),
+                                headers: dash.headers.clone(),
+                            },
+                        )
+                        .await;
+                    Some(url)
+                } else {
+                    None
+                };
+
+                let mpd_xml = build_dash_mpd(&dash, &video_proxy, audio_proxy.as_deref());
+                let mpd_tok = Uuid::new_v4().to_string();
+                state.mpd_cache.insert(mpd_tok.clone(), mpd_xml).await;
+
+                let label = dash
+                    .qualities
+                    .iter()
+                    .find(|q| q.id == dash.active_quality)
+                    .map(|q| q.label.clone())
+                    .unwrap_or_else(|| format!("qn={}", dash.active_quality));
+
+                return Ok(Json(ResolveMediaResponse {
+                    resolved: ResolvedMedia {
+                        url: Some(format!("/api/media/mpd/{mpd_tok}")),
+                        local_path: None,
+                        headers: BTreeMap::new(),
+                        sniff: SniffResult {
+                            format: ContainerFormat::Dash,
+                            needs_remux: false,
+                            video_codec: Some(dash.video.codecs),
+                            audio_codec: dash.audio.map(|a| a.codecs),
+                            mime_type: ContainerFormat::Dash.default_mime_type().to_string(),
+                            reason: Some(format!("B站 DASH · {label}")),
+                        },
+                        subtitles: Vec::new(),
+                        engine_hint: PlaybackEngineHint::DashJs,
+                        use_proxy: true,
+                        title: dash.title,
+                        duration_secs: Some(dash.duration_secs),
+                        qualities: dash.qualities,
+                        active_quality: Some(dash.active_quality),
+                        cdns: dash.cdns,
+                        active_cdn: Some(dash.active_cdn),
+                    },
+                    media: None,
+                }));
+            }
+            BiliResolveOutput::Direct(media) => {
+                let key = resolve_cache_key(&cfg, &req.target, req.quality, req.cdn.as_deref());
+                state.resolve_cache.insert(key, media.clone()).await;
+                media
+            }
+        }
+    } else {
+        let key = resolve_cache_key(&cfg, &req.target, req.quality, req.cdn.as_deref());
+        if let Some(cached) = state.resolve_cache.get(&key).await {
+            cached
+        } else {
+            let fresh = state.providers.resolve(&cfg, &req.target).await?;
+            state.resolve_cache.insert(key, fresh.clone()).await;
+            fresh
+        }
+    };
+
+    let qs = encode_media_qs(
+        req.provider_id,
+        Some(cfg.kind),
+        &req.target,
+        req.quality,
+        req.cdn.as_deref(),
+    );
     if resolved.sniff.needs_remux {
         resolved.url = Some(format!("/api/media/remux?{qs}"));
         resolved.engine_hint = PlaybackEngineHint::Native;
@@ -70,7 +190,8 @@ pub async fn resolve_media(
         for sub in &mut resolved.subtitles {
             if let Ok(rel) = PathBuf::from(&sub.url).strip_prefix(&root) {
                 let rel_str = rel.to_string_lossy().replace('\\', "/");
-                let sub_qs = encode_media_qs(Some(cfg.id), Some(ProviderKind::Local), &rel_str);
+                let sub_qs =
+                    encode_media_qs(Some(cfg.id), Some(ProviderKind::Local), &rel_str, None, None);
                 sub.url = format!("/api/media/subtitle?{sub_qs}");
             }
         }
@@ -82,6 +203,40 @@ pub async fn resolve_media(
     }))
 }
 
+pub async fn mpd_media(
+    State(state): State<AppState>,
+    AxumPath(token): AxumPath<String>,
+) -> Result<Response, ApiError> {
+    let xml = state
+        .mpd_cache
+        .get(&token)
+        .await
+        .ok_or_else(|| AppError::NotFound("MPD 清单已过期或不存在，请重新解析影片".into()))?;
+    let mut resp = Response::new(Body::from(xml));
+    *resp.status_mut() = StatusCode::OK;
+    resp.headers_mut().insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/dash+xml; charset=utf-8"),
+    );
+    resp.headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(resp)
+}
+
+pub async fn segment_media(
+    State(state): State<AppState>,
+    AxumPath(token): AxumPath<String>,
+    req_headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let target = state
+        .segment_cache
+        .get(&token)
+        .await
+        .ok_or_else(|| AppError::NotFound("分片令牌已过期或不存在，请重新解析影片".into()))?;
+    let fwd_headers = to_header_map(&target.headers);
+    Ok(proxy_http_stream(&state.http_client, &target.url, &fwd_headers, &req_headers).await)
+}
+
 pub async fn stream_media(
     State(state): State<AppState>,
     Query(q): Query<MediaTargetQuery>,
@@ -90,7 +245,34 @@ pub async fn stream_media(
     let cfg = state
         .resolve_provider_config(q.provider_id, q.provider_kind, &q.target)
         .await?;
-    let resolved = state.providers.resolve(&cfg, &q.target).await?;
+    let key = resolve_cache_key(&cfg, &q.target, q.qn, q.cdn.as_deref());
+    let resolved = if let Some(cached) = state.resolve_cache.get(&key).await {
+        cached
+    } else {
+        let fresh = if cfg.kind == ProviderKind::Bilibili {
+            match state
+                .providers
+                .bilibili_resolve_with_options(&cfg, &q.target, q.qn, q.cdn.as_deref())
+                .await?
+            {
+                BiliResolveOutput::Direct(m) => m,
+                BiliResolveOutput::Dash(dash) => {
+                    let fwd_headers = to_header_map(&dash.headers);
+                    return Ok(proxy_http_stream(
+                        &state.http_client,
+                        &dash.video.url,
+                        &fwd_headers,
+                        &req_headers,
+                    )
+                    .await);
+                }
+            }
+        } else {
+            state.providers.resolve(&cfg, &q.target).await?
+        };
+        state.resolve_cache.insert(key, fresh.clone()).await;
+        fresh
+    };
 
     if let Some(local_path) = resolved.local_path {
         let mime = if resolved.sniff.mime_type.is_empty() {
@@ -200,6 +382,8 @@ fn encode_media_qs(
     provider_id: Option<Uuid>,
     provider_kind: Option<ProviderKind>,
     target: &str,
+    qn: Option<u32>,
+    cdn: Option<&str>,
 ) -> String {
     let mut ser = url::form_urlencoded::Serializer::new(String::new());
     if let Some(pid) = provider_id {
@@ -209,6 +393,14 @@ fn encode_media_qs(
         ser.append_pair("provider_kind", kind.as_str());
     }
     ser.append_pair("target", target);
+    if let Some(q) = qn {
+        ser.append_pair("qn", &q.to_string());
+    }
+    if let Some(c) = cdn
+        && !c.is_empty()
+    {
+        ser.append_pair("cdn", c);
+    }
     ser.finish()
 }
 

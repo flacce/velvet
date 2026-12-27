@@ -24,7 +24,7 @@ use tokio_util::io::ReaderStream;
 use tracing::{debug, trace};
 
 /// Default chunk size used when streaming files or remuxed pipes.
-pub const STREAM_CHUNK_SIZE: usize = 64 * 1024;
+pub const STREAM_CHUNK_SIZE: usize = 256 * 1024;
 
 /// Inclusive byte range `[start, end]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -636,6 +636,10 @@ impl AlistProvider {
             use_proxy,
             title: Some(item.name),
             duration_secs: None,
+            qualities: Vec::new(),
+            active_quality: None,
+            cdns: Vec::new(),
+            active_cdn: None,
         };
 
         self.link_cache.insert(cache_key, resolved.clone()).await;

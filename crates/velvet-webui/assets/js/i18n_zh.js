@@ -225,4 +225,7 @@ export default {
   reg_closed: '已关闭公开注册',
   room_share: '复制链接',
   room_copied: '已复制放映厅链接',
+  quality_title: '清晰度',
+  cdn_title: 'CDN 节点',
+  quality_switching: '正在切换播放流...',
 };

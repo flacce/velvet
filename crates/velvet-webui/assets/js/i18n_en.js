@@ -225,4 +225,7 @@ export default {
   reg_closed: 'Public registration disabled',
   room_share: 'Copy Link',
   room_copied: 'Room link copied',
+  quality_title: 'Quality',
+  cdn_title: 'CDN',
+  quality_switching: 'Switching stream...',
 };

@@ -208,6 +208,10 @@ pub struct ResolveMediaRequest {
     pub provider_id: Option<Uuid>,
     pub provider_kind: Option<ProviderKind>,
     pub target: String,
+    #[serde(default)]
+    pub quality: Option<u32>,
+    #[serde(default)]
+    pub cdn: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

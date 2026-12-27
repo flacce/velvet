@@ -17,6 +17,8 @@ export function renderRoomShell(root) {
         <span class="badge" id="r-rtt">${esc(t('rtt_label', { ms: '--' }))}</span>
         <span class="badge" id="r-drift">${esc(t('drift_label', { d: '--' }))}</span>
         <span class="badge" id="r-res" hidden></span>
+        <select id="r-quality" class="quality-select" title="${esc(t('quality_title'))}" hidden></select>
+        <select id="r-cdn" class="quality-select" title="${esc(t('cdn_title'))}" hidden></select>
         <span class="badge eng" id="r-eng">${esc(t('eng_native'))}</span>
       </div>
     </div>

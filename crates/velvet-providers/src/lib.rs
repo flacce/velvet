@@ -16,8 +16,9 @@ pub mod sniff;
 
 pub use alist::{AlistLoginResult, AlistProvider, alist_password_hash};
 pub use bilibili::{
-    BiliAccountInfo, BiliQrCode, BiliQrPollResult, BiliVideoId, BilibiliProvider,
-    extract_cookies_from_headers, parse_bilibili_id, parse_bilibili_page,
+    BiliAccountInfo, BiliDashResolved, BiliDashStreamInfo, BiliQrCode, BiliQrPollResult,
+    BiliResolveOutput, BiliVideoId, BilibiliProvider, bili_cdn_options, build_dash_mpd,
+    extract_cookies_from_headers, parse_bilibili_id, parse_bilibili_page, rewrite_bili_cdn_url,
 };
 pub use direct::DirectProvider;
 pub use ffmpeg::{

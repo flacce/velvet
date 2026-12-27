@@ -3,18 +3,26 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
+use moka::future::Cache;
 use velvet_common::{
-    AppError, AppResult, CreateProviderRequest, ProviderConfig, ProviderKind, Room,
+    AppError, AppResult, CreateProviderRequest, ProviderConfig, ProviderKind, ResolvedMedia, Room,
 };
 use velvet_providers::ProviderRegistry;
 use velvet_realtime::RoomHub;
 use velvet_storage::{JwtService, Storage};
 use uuid::Uuid;
+
+/// Cached upstream segment target for proxied DASH streams.
+#[derive(Debug, Clone)]
+pub struct CachedSegmentTarget {
+    pub url: String,
+    pub headers: BTreeMap<String, String>,
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -25,6 +33,9 @@ pub struct AppState {
     pub http_client: reqwest::Client,
     pub started_at: Instant,
     pub allow_registration: Arc<AtomicBool>,
+    pub resolve_cache: Cache<String, ResolvedMedia>,
+    pub segment_cache: Cache<String, CachedSegmentTarget>,
+    pub mpd_cache: Cache<String, String>,
 }
 
 impl AppState {
@@ -39,6 +50,19 @@ impl AppState {
             .build()
             .unwrap_or_default();
 
+        let resolve_cache = Cache::builder()
+            .max_capacity(256)
+            .time_to_live(Duration::from_secs(5 * 60))
+            .build();
+        let segment_cache = Cache::builder()
+            .max_capacity(512)
+            .time_to_live(Duration::from_secs(15 * 60))
+            .build();
+        let mpd_cache = Cache::builder()
+            .max_capacity(256)
+            .time_to_live(Duration::from_secs(15 * 60))
+            .build();
+
         Self {
             storage,
             jwt,
@@ -47,6 +71,9 @@ impl AppState {
             http_client,
             started_at: Instant::now(),
             allow_registration: Arc::new(AtomicBool::new(allow_registration)),
+            resolve_cache,
+            segment_cache,
+            mpd_cache,
         }
     }
 
