@@ -122,7 +122,7 @@ pub struct SseMessageQuery {
     pub session_id: Uuid,
 }
 
-struct SseSessionGuard {
+struct RoomSessionGuard {
     state: AppState,
     channel: Arc<RoomChannel>,
     room_key: String,
@@ -130,7 +130,7 @@ struct SseSessionGuard {
     session_id: Uuid,
 }
 
-impl Drop for SseSessionGuard {
+impl Drop for RoomSessionGuard {
     fn drop(&mut self) {
         let state = self.state.clone();
         let channel = Arc::clone(&self.channel);
@@ -214,7 +214,7 @@ pub async fn sse_room_events(
         transport: "sse".to_string(),
         connected_at: Utc::now(),
     });
-    let mut rx = outcome.rx;
+    let mut rx_json = outcome.rx_json;
     let (tx, event_rx) = tokio::sync::mpsc::unbounded_channel::<Result<Event, Infallible>>();
 
     if let Ok(json) = serde_json::to_string(&outcome.welcome) {
@@ -230,7 +230,7 @@ pub async fn sse_room_events(
     let guard_channel = Arc::clone(&channel);
     let guard_room_key = room_key.clone();
     tokio::spawn(async move {
-        let _guard = SseSessionGuard {
+        let _guard = RoomSessionGuard {
             state: guard_state,
             channel: Arc::clone(&guard_channel),
             room_key: guard_room_key,
@@ -248,12 +248,10 @@ pub async fn sse_room_events(
                         persist_playback_snapshot(&state, room_id, &channel).await;
                     }
                 }
-                broadcast = rx.recv() => {
+                broadcast = rx_json.recv() => {
                     match broadcast {
-                        Ok(server_msg) => {
-                            if let Ok(json) = serde_json::to_string(&server_msg)
-                                && tx.send(Ok(Event::default().data(json))).is_err()
-                            {
+                        Ok(json) => {
+                            if tx.send(Ok(Event::default().data(json.as_str()))).is_err() {
                                 break;
                             }
                         }
@@ -367,7 +365,7 @@ async fn drive_room_ws(
     };
 
     let session_id = outcome.session_id;
-    let mut rx = outcome.rx;
+    let mut rx_json = outcome.rx_json;
     state.register_online_session(OnlineSessionInfo {
         session_id,
         user_id,
@@ -378,18 +376,19 @@ async fn drive_room_ws(
         transport: "ws".to_string(),
         connected_at: Utc::now(),
     });
+    let _guard = RoomSessionGuard {
+        state: state.clone(),
+        channel: Arc::clone(&channel),
+        room_key: room_key.clone(),
+        room_id,
+        session_id,
+    };
 
     if send_ws_json(&mut socket, &outcome.welcome).await.is_err() {
-        state.unregister_online_session(session_id);
-        channel.leave(session_id);
-        state.hub.remove_if_empty(&room_key);
         return;
     }
     for msg in &outcome.recent_chat {
         if send_ws_json(&mut socket, msg).await.is_err() {
-            state.unregister_online_session(session_id);
-            channel.leave(session_id);
-            state.hub.remove_if_empty(&room_key);
             return;
         }
     }
@@ -415,10 +414,6 @@ async fn drive_room_ws(
                                 handle_persistence_hooks(&state, &channel, room_id, user_id, &username, &mut client_msg).await;
                                 for reply in channel.handle_message(session_id, client_msg) {
                                     if send_sink_json(&mut ws_tx, &reply).await.is_err() {
-                                        persist_playback_snapshot(&state, room_id, &channel).await;
-                                        state.unregister_online_session(session_id);
-                                        channel.leave(session_id);
-                                        state.hub.remove_if_empty(&room_key);
                                         return;
                                     }
                                 }
@@ -452,10 +447,10 @@ async fn drive_room_ws(
                     }
                 }
             }
-            broadcast = rx.recv() => {
+            broadcast = rx_json.recv() => {
                 match broadcast {
-                    Ok(server_msg) => {
-                        if send_sink_json(&mut ws_tx, &server_msg).await.is_err() {
+                    Ok(json) => {
+                        if ws_tx.send(Message::Text(json)).await.is_err() {
                             break;
                         }
                     }
@@ -475,11 +470,6 @@ async fn drive_room_ws(
             }
         }
     }
-
-    persist_playback_snapshot(&state, room_id, &channel).await;
-    state.unregister_online_session(session_id);
-    channel.leave(session_id);
-    state.hub.remove_if_empty(&room_key);
 }
 
 async fn handle_persistence_hooks(

@@ -10,6 +10,7 @@ use axum::response::Response;
 use http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use velvet_common::{
     AppError, BrowseMediaQuery, BrowseMediaResponse, ContainerFormat, DanmakuListResponse,
     PlaybackEngineHint, ProviderConfig, ProviderKind, ResolveMediaRequest, ResolveMediaResponse,
@@ -52,6 +53,29 @@ pub async fn browse_media(
         path: q.path,
         entries,
     }))
+}
+
+fn deterministic_media_token(
+    target: &str,
+    qn: u32,
+    cdn: &str,
+    track: &str,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(target.trim().as_bytes());
+    hasher.update(b"|");
+    hasher.update(qn.to_string().as_bytes());
+    hasher.update(b"|");
+    hasher.update(cdn.as_bytes());
+    hasher.update(b"|");
+    hasher.update(track.as_bytes());
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(24);
+    for b in &digest[..12] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    hex
 }
 
 fn resolve_cache_key(
@@ -131,7 +155,12 @@ pub async fn resolve_media(
             BiliResolveOutput::Dash(dash) => {
                 let mut video_urls = vec![dash.video.url.clone()];
                 video_urls.extend(dash.video.fallback_urls.iter().cloned());
-                let video_tok = Uuid::new_v4().to_string();
+                let video_tok = deterministic_media_token(
+                    &req.target,
+                    dash.active_quality,
+                    &dash.active_cdn,
+                    "video",
+                );
                 let video_proxy = format!("/api/media/segment/{video_tok}");
                 state
                     .segment_cache
@@ -147,7 +176,12 @@ pub async fn resolve_media(
                 let audio_proxy = if let Some(ref audio) = dash.audio {
                     let mut audio_urls = vec![audio.url.clone()];
                     audio_urls.extend(audio.fallback_urls.iter().cloned());
-                    let audio_tok = Uuid::new_v4().to_string();
+                    let audio_tok = deterministic_media_token(
+                        &req.target,
+                        dash.active_quality,
+                        &dash.active_cdn,
+                        "audio",
+                    );
                     let url = format!("/api/media/segment/{audio_tok}");
                     state
                         .segment_cache
@@ -165,7 +199,12 @@ pub async fn resolve_media(
                 };
 
                 let mpd_xml = build_dash_mpd(&dash, &video_proxy, audio_proxy.as_deref());
-                let mpd_tok = Uuid::new_v4().to_string();
+                let mpd_tok = deterministic_media_token(
+                    &req.target,
+                    dash.active_quality,
+                    &dash.active_cdn,
+                    "mpd",
+                );
                 state.mpd_cache.insert(mpd_tok.clone(), mpd_xml).await;
 
                 let label = dash
@@ -282,13 +321,19 @@ pub async fn segment_media(
         .await
         .ok_or_else(|| AppError::NotFound("分片令牌已过期或不存在，请重新解析影片".into()))?;
     let fwd_headers = to_header_map(&target.headers);
-    Ok(proxy_http_stream_with_fallback(
+    let mut resp = proxy_http_stream_with_fallback(
         &state.http_client,
         &target.urls,
         &fwd_headers,
         &req_headers,
     )
-    .await)
+    .await;
+    if matches!(resp.status(), StatusCode::OK | StatusCode::PARTIAL_CONTENT) {
+        resp.headers_mut()
+            .entry(CACHE_CONTROL)
+            .or_insert_with(|| HeaderValue::from_static("public, max-age=1800"));
+    }
+    Ok(resp)
 }
 
 pub async fn stream_media(

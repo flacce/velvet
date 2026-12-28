@@ -398,6 +398,12 @@ pub fn RoomView(
                            on:loadedmetadata=on_loadedmetadata on:canplay=on_canplay
                            on:error=on_error></video>
                     <canvas id="r-dm-canvas"></canvas>
+                    <Show when=move || ctx.current_media.get().is_some() && !ctx.media_ready.get()>
+                        <div class="stage-loading">
+                            <span class="stage-spinner"></span>
+                            <span>{move || lang.get().pick("正在加载影片…", "Loading media…")}</span>
+                        </div>
+                    </Show>
                     <Show when=move || ctx.hud_text.get().is_some()>
                         <div class="stage-hud">{move || ctx.hud_text.get().unwrap_or_default()}</div>
                     </Show>

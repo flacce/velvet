@@ -99,7 +99,7 @@ pub fn reconcile_playback(ctx: RoomCtx) {
     let had_pending_seek = ctx.pending_seek.get_untracked().is_some();
 
     with_suppress(ctx, || {
-        if st.playing && drift.abs() > 0.35 && drift.abs() <= threshold && !had_pending_seek {
+        if st.playing && drift.abs() > 0.5 && drift.abs() <= threshold && !had_pending_seek {
             // Smooth rate nudging (±3%) to eliminate micro-drift without hard seek stutter
             let nudge = if drift > 0.0 { 0.97 } else { 1.03 };
             let target_rate = (st.playback_rate * nudge).clamp(0.25, 4.0);

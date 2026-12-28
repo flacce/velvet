@@ -97,6 +97,66 @@ fn group_playlist_items(items: Vec<PlaylistItem>) -> Vec<PlaylistEntry> {
     result
 }
 
+fn render_playlist_row(
+    ctx: RoomCtx,
+    lang: RwSignal<crate::i18n::Lang>,
+    it: PlaylistItem,
+    is_subitem: bool,
+) -> impl IntoView {
+    let item_id = it.id;
+    let media_id = it.media.id;
+    let title = it.media.title.clone();
+    let dur = it.media.duration_secs;
+    let is_cur = move || ctx.current_media.get().is_some_and(|m| m.id == media_id);
+    let cls = if is_subitem { "click playlist-subitem" } else { "click" };
+    view! {
+        <li class=cls class:active=is_cur on:click=move |_| {
+            ctx.send_ws(&WsClientMsg::SetMedia {
+                playlist_item_id: Some(item_id),
+                media: None,
+            });
+        }>
+            {move || if is_cur() { icon("play", true).into_any() } else { icon("video", true).into_any() }}
+            <span class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                {title.clone()}
+                {dur.map(|d| view! { <small class="hint">{format!(" {}", format_time(d))}</small> })}
+            </span>
+            <button type="button" class="btn icon-btn ghost danger"
+                    title=move || lang.get().pick("删除", "Delete")
+                    on:click=move |ev| {
+                        ev.stop_propagation();
+                        let rid = ctx.room_id.get_untracked();
+                        let iid = item_id.to_string();
+                        spawn_local(async move {
+                            match api::remove_playlist_item(&rid, &iid).await {
+                                Ok(()) => ctx.playlist.update(|p| p.retain(|x| x.id != item_id)),
+                                Err(e) => ctx.toast.run((e, true)),
+                            }
+                        });
+                    }>
+                {icon("close", true)}
+            </button>
+        </li>
+    }
+}
+
+async fn append_playlist_item(
+    ctx: RoomCtx,
+    rid: &str,
+    req: &AddPlaylistItemRequest,
+    auto_play_if_idle: bool,
+) -> Result<(), String> {
+    let item = api::add_playlist_item(rid, req).await?;
+    ctx.playlist.update(|p| p.push(item.clone()));
+    if auto_play_if_idle {
+        ctx.send_ws(&WsClientMsg::SetMedia {
+            playlist_item_id: Some(item.id),
+            media: None,
+        });
+    }
+    Ok(())
+}
+
 #[component]
 pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
     let lang = use_lang();
@@ -169,40 +229,7 @@ pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
                         let groups = group_playlist_items(ctx.playlist.get());
                         groups.into_iter().map(|entry| match entry {
                             PlaylistEntry::Single(it) => {
-                                let item_id = it.id;
-                                let media_id = it.media.id;
-                                let title = it.media.title.clone();
-                                let dur = it.media.duration_secs;
-                                let is_cur = move || ctx.current_media.get().is_some_and(|m| m.id == media_id);
-                                view! {
-                                    <li class="click" class:active=is_cur on:click=move |_| {
-                                        ctx.send_ws(&WsClientMsg::SetMedia {
-                                            playlist_item_id: Some(item_id),
-                                            media: None,
-                                        });
-                                    }>
-                                        {move || if is_cur() { icon("play", true).into_any() } else { icon("video", true).into_any() }}
-                                        <span class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-                                            {title.clone()}
-                                            {dur.map(|d| view! { <small class="hint">{format!(" {}", format_time(d))}</small> })}
-                                        </span>
-                                        <button type="button" class="btn icon-btn ghost danger"
-                                                title=move || lang.get().pick("删除", "Delete")
-                                                on:click=move |ev| {
-                                                    ev.stop_propagation();
-                                                    let rid = ctx.room_id.get_untracked();
-                                                    let iid = item_id.to_string();
-                                                    spawn_local(async move {
-                                                        match api::remove_playlist_item(&rid, &iid).await {
-                                                            Ok(()) => ctx.playlist.update(|p| p.retain(|x| x.id != item_id)),
-                                                            Err(e) => ctx.toast.run((e, true)),
-                                                        }
-                                                    });
-                                                }>
-                                            {icon("close", true)}
-                                        </button>
-                                    </li>
-                                }.into_any()
+                                render_playlist_row(ctx, lang, it, false).into_any()
                             }
                             PlaylistEntry::Group { key, label, items } => {
                                 let count = items.len();
@@ -217,42 +244,10 @@ pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
                                 let has_active_badge = has_active.clone();
                                 let is_open = move || expanded_groups.get().contains(&group_key_open);
                                 let is_open_list = is_open.clone();
-                                let children = items.into_iter().map(|it| {
-                                    let item_id = it.id;
-                                    let media_id = it.media.id;
-                                    let title = it.media.title.clone();
-                                    let dur = it.media.duration_secs;
-                                    let is_cur = move || ctx.current_media.get().is_some_and(|m| m.id == media_id);
-                                    view! {
-                                        <li class="click playlist-subitem" class:active=is_cur on:click=move |_| {
-                                            ctx.send_ws(&WsClientMsg::SetMedia {
-                                                playlist_item_id: Some(item_id),
-                                                media: None,
-                                            });
-                                        }>
-                                            {move || if is_cur() { icon("play", true).into_any() } else { icon("video", true).into_any() }}
-                                            <span class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-                                                {title.clone()}
-                                                {dur.map(|d| view! { <small class="hint">{format!(" {}", format_time(d))}</small> })}
-                                            </span>
-                                            <button type="button" class="btn icon-btn ghost danger"
-                                                    title=move || lang.get().pick("删除", "Delete")
-                                                    on:click=move |ev| {
-                                                        ev.stop_propagation();
-                                                        let rid = ctx.room_id.get_untracked();
-                                                        let iid = item_id.to_string();
-                                                        spawn_local(async move {
-                                                            match api::remove_playlist_item(&rid, &iid).await {
-                                                                Ok(()) => ctx.playlist.update(|p| p.retain(|x| x.id != item_id)),
-                                                                Err(e) => ctx.toast.run((e, true)),
-                                                            }
-                                                        });
-                                                    }>
-                                                {icon("close", true)}
-                                            </button>
-                                        </li>
-                                    }
-                                }).collect_view();
+                                let children = items
+                                    .into_iter()
+                                    .map(|it| render_playlist_row(ctx, lang, it, true))
+                                    .collect_view();
                                 view! {
                                     <li class="playlist-group">
                                         <div class="playlist-group-head click"
@@ -395,18 +390,9 @@ pub fn AddMediaModal(ctx: RoomCtx) -> impl IntoView {
                     headers: BTreeMap::new(),
                     subtitles: Vec::new(),
                 };
-                match api::add_playlist_item(&rid, &req).await {
-                    Ok(item) => {
-                        let is_first = ctx.current_media.get_untracked().is_none() && added == 0;
-                        ctx.playlist.update(|p| p.push(item.clone()));
-                        if is_first {
-                            ctx.send_ws(&WsClientMsg::SetMedia {
-                                playlist_item_id: Some(item.id),
-                                media: None,
-                            });
-                        }
-                        added += 1;
-                    }
+                let is_first = ctx.current_media.get_untracked().is_none() && added == 0;
+                match append_playlist_item(ctx, &rid, &req, is_first).await {
+                    Ok(()) => added += 1,
                     Err(e) => err.set(e),
                 }
             }
@@ -438,18 +424,9 @@ pub fn AddMediaModal(ctx: RoomCtx) -> impl IntoView {
     let add_and_close = move |req: AddPlaylistItemRequest| {
         let rid = ctx.room_id.get_untracked();
         spawn_local(async move {
-            match api::add_playlist_item(&rid, &req).await {
-                Ok(item) => {
-                    let is_first = ctx.current_media.get_untracked().is_none();
-                    ctx.playlist.update(|p| p.push(item.clone()));
-                    if is_first {
-                        ctx.send_ws(&WsClientMsg::SetMedia {
-                            playlist_item_id: Some(item.id),
-                            media: None,
-                        });
-                    }
-                    ctx.show_add_media.set(false);
-                }
+            let is_first = ctx.current_media.get_untracked().is_none();
+            match append_playlist_item(ctx, &rid, &req, is_first).await {
+                Ok(()) => ctx.show_add_media.set(false),
                 Err(e) => err.set(e),
             }
         });
@@ -510,18 +487,9 @@ pub fn AddMediaModal(ctx: RoomCtx) -> impl IntoView {
                             headers: BTreeMap::new(),
                             subtitles: Vec::new(),
                         };
-                        match api::add_playlist_item(&rid, &req).await {
-                            Ok(item) => {
-                                let is_first = ctx.current_media.get_untracked().is_none() && added == 0;
-                                ctx.playlist.update(|p| p.push(item.clone()));
-                                if is_first {
-                                    ctx.send_ws(&WsClientMsg::SetMedia {
-                                        playlist_item_id: Some(item.id),
-                                        media: None,
-                                    });
-                                }
-                                added += 1;
-                            }
+                        let is_first = ctx.current_media.get_untracked().is_none() && added == 0;
+                        match append_playlist_item(ctx, &rid, &req, is_first).await {
+                            Ok(()) => added += 1,
                             Err(e) => err.set(e),
                         }
                     }
