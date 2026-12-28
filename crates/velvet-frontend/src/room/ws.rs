@@ -16,20 +16,18 @@ use super::state::{engine_hint_str, now_hhmm, video_el, with_suppress, ChatEntry
 fn attempt_play(ctx: RoomCtx, v: &web_sys::HtmlVideoElement) {
     match v.play() {
         Ok(promise) => {
-            let ok_cb = Closure::<dyn FnMut(wasm_bindgen::JsValue)>::new(move |_| {
-                ctx.autoplay_blocked.set(false);
-                ctx.playing.set(true);
+            spawn_local(async move {
+                match wasm_bindgen_futures::JsFuture::from(promise).await {
+                    Ok(_) => {
+                        ctx.autoplay_blocked.set(false);
+                        ctx.playing.set(true);
+                    }
+                    Err(_) => {
+                        ctx.autoplay_blocked.set(true);
+                        ctx.playing.set(false);
+                    }
+                }
             });
-            let err_cb = Closure::<dyn FnMut(wasm_bindgen::JsValue)>::new(move |_| {
-                ctx.autoplay_blocked.set(true);
-                ctx.playing.set(false);
-            });
-            let _ = promise.then2(
-                ok_cb.as_ref().unchecked_ref(),
-                err_cb.as_ref().unchecked_ref(),
-            );
-            ok_cb.forget();
-            err_cb.forget();
         }
         Err(_) => {
             ctx.autoplay_blocked.set(true);
