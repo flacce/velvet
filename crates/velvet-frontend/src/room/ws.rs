@@ -22,8 +22,19 @@ fn attempt_play(ctx: RoomCtx, v: &web_sys::HtmlVideoElement) {
                         ctx.autoplay_blocked.set(false);
                         ctx.playing.set(true);
                     }
-                    Err(_) => {
-                        ctx.autoplay_blocked.set(true);
+                    Err(err) => {
+                        let name = err
+                            .as_string()
+                            .or_else(|| {
+                                js_sys::Reflect::get(&err, &"name".into())
+                                    .ok()
+                                    .and_then(|v| v.as_string())
+                            })
+                            .unwrap_or_default();
+                        // Only treat NotAllowedError as autoplay block; ignore AbortError from pause/seek races.
+                        if name == "NotAllowedError" || name.contains("NotAllowedError") {
+                            ctx.autoplay_blocked.set(true);
+                        }
                         ctx.playing.set(false);
                     }
                 }

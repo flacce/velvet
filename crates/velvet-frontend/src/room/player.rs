@@ -62,6 +62,7 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
             return;
         };
         ev.prevent_default();
+        ev.stop_propagation();
         if let Some(target) = ev
             .current_target()
             .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
@@ -78,6 +79,7 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
         }
         if let Some(pos) = calc_scrub_pos(&ev) {
             ev.prevent_default();
+            ev.stop_propagation();
             scrub_pos.set(pos);
         }
     };

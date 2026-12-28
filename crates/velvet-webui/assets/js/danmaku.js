@@ -27,15 +27,20 @@ function lowerBoundTime(items, target) {
   return lo;
 }
 
-function createSprite(text, color) {
+function getDpr() {
+  return Math.min(window.devicePixelRatio || 1, 3);
+}
+
+function createSprite(text, color, dpr) {
   const c = document.createElement('canvas');
   const ctx = c.getContext('2d');
   ctx.font = FONT;
   const pad = 4;
-  const w = Math.ceil(ctx.measureText(text).width) + pad * 2;
-  const h = 28;
-  c.width = Math.max(1, w);
-  c.height = h;
+  const logicalW = Math.max(1, Math.ceil(ctx.measureText(text).width) + pad * 2);
+  const logicalH = 28;
+  c.width = Math.max(1, Math.round(logicalW * dpr));
+  c.height = Math.max(1, Math.round(logicalH * dpr));
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.font = FONT;
   ctx.textBaseline = 'top';
   ctx.lineWidth = 3;
@@ -43,7 +48,7 @@ function createSprite(text, color) {
   ctx.strokeText(text, pad, 3);
   ctx.fillStyle = color;
   ctx.fillText(text, pad, 3);
-  return { canvas: c, width: c.width, height: c.height };
+  return { canvas: c, width: logicalW, height: logicalH };
 }
 
 export class DanmakuRenderer {
@@ -61,6 +66,7 @@ export class DanmakuRenderer {
   #lastVideoTime = -1;
   #width = 0;
   #height = 0;
+  #dpr = getDpr();
   #ro = null;
   #boundEvents = false;
   #prefs = loadPrefs();
@@ -80,12 +86,20 @@ export class DanmakuRenderer {
       const rect = this.#canvas.getBoundingClientRect();
       const w = Math.max(0, Math.round(rect.width));
       const h = Math.max(0, Math.round(rect.height));
-      if (w && h && (this.#canvas.width !== w || this.#canvas.height !== h)) {
-        this.#canvas.width = w;
-        this.#canvas.height = h;
+      const dpr = getDpr();
+      const pw = Math.round(w * dpr);
+      const ph = Math.round(h * dpr);
+      if (dpr !== this.#dpr) {
+        this.#dpr = dpr;
+        this.#spriteCache.clear();
       }
-      this.#width = this.#canvas.width || w;
-      this.#height = this.#canvas.height || h;
+      if (w && h && (this.#canvas.width !== pw || this.#canvas.height !== ph)) {
+        this.#canvas.width = pw;
+        this.#canvas.height = ph;
+      }
+      this.#ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this.#width = w;
+      this.#height = h;
     };
     syncSize();
     if (typeof ResizeObserver === 'function') {
@@ -209,7 +223,7 @@ export class DanmakuRenderer {
       const firstKey = this.#spriteCache.keys().next().value;
       if (firstKey !== undefined) this.#spriteCache.delete(firstKey);
     }
-    s = createSprite(text, color);
+    s = createSprite(text, color, this.#dpr);
     this.#spriteCache.set(key, s);
     return s;
   }
@@ -268,9 +282,10 @@ export class DanmakuRenderer {
       const p = (this.#clockMs - d.born) / d.dur;
       if (p >= 1) continue;
       const sw = d.sprite.width;
+      const sh = d.sprite.height;
       const x = d.mode === 'scroll' ? w - p * (w + sw) : (w - sw) / 2;
       const y = 10 + d.lane * LANE_HEIGHT;
-      ctx.drawImage(d.sprite.canvas, x, y);
+      ctx.drawImage(d.sprite.canvas, x, y, sw, sh);
       next.push(d);
     }
     this.#active = next;

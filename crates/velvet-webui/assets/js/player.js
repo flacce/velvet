@@ -94,13 +94,24 @@ export class MediaPlayer {
         this.#dash = window.dashjs.MediaPlayer().create();
         this.#dash.updateSettings({
           streaming: {
-            abr: { autoSwitchBitrate: { video: true, audio: true } },
+            abr: {
+              autoSwitchBitrate: { video: true, audio: true },
+              usePixelRatioInLimitBitrateByPortal: true,
+            },
             buffer: {
               fastSwitchEnabled: true,
               bufferTimeAtTopQuality: 20,
             },
           },
         });
+        const events = window.dashjs.MediaPlayer.events;
+        if (events?.ERROR) {
+          this.#dash.on(events.ERROR, (ev) => {
+            const detail = ev?.error?.message || ev?.event?.message || ev?.type || 'dash.js playback error';
+            console.error('[velvet/dash]', detail, ev);
+            this.#video.dispatchEvent(new CustomEvent('velvet-player-error', { detail: String(detail) }));
+          });
+        }
         this.#dash.initialize(this.#video, url, false);
         return;
       }
