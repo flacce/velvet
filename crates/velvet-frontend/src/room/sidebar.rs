@@ -311,8 +311,80 @@ pub fn AddMediaModal(ctx: RoomCtx) -> impl IntoView {
             ProviderKind::Direct
         };
         let user_title = title.get().trim().to_string();
+        let has_explicit_page = t.split('?').nth(1).is_some_and(|q| {
+            q.split('&').any(|pair| {
+                let mut parts = pair.splitn(2, '=');
+                matches!(parts.next(), Some("p"))
+                    && parts.next().is_some_and(|v| v.parse::<u32>().is_ok())
+            })
+        });
+        let cached_bili_pid = providers
+            .get_untracked()
+            .into_iter()
+            .find(|p| p.enabled && p.kind == ProviderKind::Bilibili)
+            .map(|p| p.id);
+        let rid = ctx.room_id.get_untracked();
         err.set(String::new());
         spawn_local(async move {
+            // Auto-expand multi-page Bilibili videos (e.g. BV1... without ?p=) into playlist items.
+            if pk == ProviderKind::Bilibili && !has_explicit_page {
+                let bili_pid = match cached_bili_pid {
+                    Some(id) => Some(id),
+                    None => api::list_providers().await.ok().and_then(|list| {
+                        list.into_iter()
+                            .find(|p| p.enabled && p.kind == ProviderKind::Bilibili)
+                            .map(|p| p.id)
+                    }),
+                };
+                if let Some(pid) = bili_pid
+                    && let Ok(browse) = api::browse_media(pid, &t).await
+                    && browse.entries.len() > 1
+                {
+                    adding_folder.set(true);
+                    let mut added = 0usize;
+                    for entry in browse.entries {
+                        let req = AddPlaylistItemRequest {
+                            title: entry.name,
+                            kind: entry.media_kind.unwrap_or(MediaKind::Video),
+                            provider_id: Some(pid),
+                            provider_kind: ProviderKind::Bilibili,
+                            source: entry.path,
+                            duration_secs: entry.size.map(|s| s as f64),
+                            thumbnail: entry.thumbnail,
+                            headers: BTreeMap::new(),
+                            subtitles: Vec::new(),
+                        };
+                        match api::add_playlist_item(&rid, &req).await {
+                            Ok(item) => {
+                                let is_first = ctx.current_media.get_untracked().is_none() && added == 0;
+                                ctx.playlist.update(|p| p.push(item.clone()));
+                                if is_first {
+                                    ctx.send_ws(&WsClientMsg::SetMedia {
+                                        playlist_item_id: Some(item.id),
+                                        media: None,
+                                    });
+                                }
+                                added += 1;
+                            }
+                            Err(e) => err.set(e),
+                        }
+                    }
+                    adding_folder.set(false);
+                    if added > 0 {
+                        ctx.toast.run((
+                            format!(
+                                "{} {added} {}",
+                                lang.get_untracked().pick("已添加", "Added"),
+                                lang.get_untracked().pick("个分 P", "parts")
+                            ),
+                            false,
+                        ));
+                        ctx.show_add_media.set(false);
+                    }
+                    return;
+                }
+            }
+
             let mut final_title = user_title;
             let mut dur = None;
             if let Ok(resp) = api::resolve_media(&ResolveMediaRequest {
