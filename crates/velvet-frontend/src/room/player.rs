@@ -41,28 +41,80 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
         ctx.show_hud(format!("{}{:.0}s", if delta >= 0.0 { "+" } else { "" }, delta));
     };
 
-    let on_scrub = move |ev: leptos::ev::MouseEvent| {
+    let scrubbing = RwSignal::new(false);
+    let scrub_pos = RwSignal::new(0.0_f64);
+
+    let calc_scrub_pos = move |ev: &leptos::ev::PointerEvent| -> Option<f64> {
         let dur = ctx.duration.get_untracked();
         if dur <= 0.0 {
-            return;
+            return None;
         }
-        let Some(target) = ev.current_target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else {
-            return;
-        };
+        let target = ev
+            .current_target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())?;
         let rect = target.get_bounding_client_rect();
         let pct = ((ev.client_x() as f64 - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
-        let pos = pct * dur;
+        Some(pct * dur)
+    };
+
+    let on_scrub_down = move |ev: leptos::ev::PointerEvent| {
+        let Some(pos) = calc_scrub_pos(&ev) else {
+            return;
+        };
+        ev.prevent_default();
+        if let Some(target) = ev
+            .current_target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        {
+            let _ = target.set_pointer_capture(ev.pointer_id());
+        }
+        scrubbing.set(true);
+        scrub_pos.set(pos);
+    };
+
+    let on_scrub_move = move |ev: leptos::ev::PointerEvent| {
+        if !scrubbing.get_untracked() {
+            return;
+        }
+        if let Some(pos) = calc_scrub_pos(&ev) {
+            ev.prevent_default();
+            scrub_pos.set(pos);
+        }
+    };
+
+    let finish_scrub = move |ev: leptos::ev::PointerEvent| {
+        if !scrubbing.get_untracked() {
+            return;
+        }
+        if let Some(target) = ev
+            .current_target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        {
+            let _ = target.release_pointer_capture(ev.pointer_id());
+        }
+        let pos = calc_scrub_pos(&ev).unwrap_or_else(|| scrub_pos.get_untracked());
+        scrubbing.set(false);
+        scrub_pos.set(pos);
         if let Some(v) = video_el() {
             v.set_current_time(pos);
         }
         ctx.current_time.set(pos);
         ctx.send_ws(&WsClientMsg::Seek { position_secs: pos });
+        ctx.show_hud(format_time(pos));
+    };
+
+    let display_time = move || {
+        if scrubbing.get() {
+            scrub_pos.get()
+        } else {
+            ctx.current_time.get()
+        }
     };
 
     let pct_play = move || {
         let d = ctx.duration.get();
         if d > 0.0 {
-            format!("{:.2}%", (ctx.current_time.get() / d * 100.0).clamp(0.0, 100.0))
+            format!("{:.2}%", (display_time() / d * 100.0).clamp(0.0, 100.0))
         } else {
             "0%".to_string()
         }
@@ -78,7 +130,17 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
 
     view! {
         <div class="player-dock" id="r-dock">
-            <div class="scrub-wrap" id="r-scrub" on:click=on_scrub>
+            <div class="scrub-wrap" id="r-scrub"
+                 class:dragging=move || scrubbing.get()
+                 on:pointerdown=on_scrub_down
+                 on:pointermove=on_scrub_move
+                 on:pointerup=finish_scrub
+                 on:pointercancel=finish_scrub>
+                <Show when=move || scrubbing.get()>
+                    <div class="scrub-tip" style:left=pct_play>
+                        {move || format_time(scrub_pos.get())}
+                    </div>
+                </Show>
                 <div class="scrub-rail">
                     <div class="scrub-buf" style:width=pct_buf></div>
                     <For
@@ -178,7 +240,7 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
                                } />
                     </div>
                     <span class="time-readout">
-                        <b>{move || format_time(ctx.current_time.get())}</b>
+                        <b>{move || format_time(display_time())}</b>
                         <span class="sep">"/"</span>
                         <span>{move || format_time(ctx.duration.get())}</span>
                     </span>

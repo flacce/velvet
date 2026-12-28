@@ -257,6 +257,29 @@ pub fn RoomView(
             reconcile_playback(ctx);
         }
     };
+    let on_video_click = move |_| {
+        if ctx.current_media.get_untracked().is_none() {
+            return;
+        }
+        if ctx.autoplay_blocked.get_untracked() {
+            ctx.autoplay_blocked.set(false);
+            reconcile_playback(ctx);
+            return;
+        }
+        let Some(v) = video_el() else {
+            return;
+        };
+        let pos = v.current_time();
+        if v.paused() {
+            ctx.send_ws(&WsClientMsg::Play { position_secs: Some(pos) });
+            let _ = v.play();
+            ctx.show_hud(lang.get_untracked().pick("▶ 播放", "▶ Play").to_string());
+        } else {
+            ctx.send_ws(&WsClientMsg::Pause { position_secs: Some(pos) });
+            let _ = v.pause();
+            ctx.show_hud(lang.get_untracked().pick("⏸ 暂停", "⏸ Pause").to_string());
+        }
+    };
     let on_error = move |_| {
         if let Some(v) = video_el() {
             let detail = v
@@ -382,7 +405,8 @@ pub fn RoomView(
         <div class="watch" class:theater=move || ctx.theater.get()>
             <div class="watch-main">
                 <div class="stage" id="r-stage" tabindex="0">
-                    <video id="r-video" playsinline crossorigin="anonymous"
+                    <video id="r-video" playsinline crossorigin="anonymous" style="cursor:pointer"
+                           on:click=on_video_click
                            on:play=on_play on:pause=on_pause on:timeupdate=on_timeupdate
                            on:loadedmetadata=on_loadedmetadata on:canplay=on_canplay
                            on:error=on_error></video>

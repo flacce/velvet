@@ -93,7 +93,7 @@
 .stage.idle .player-dock { opacity: 0; transform: translateY(10px); pointer-events: none; }
 
 /* Scrub progress bar */
-.scrub-wrap { position: relative; padding: 10px 0 8px; cursor: pointer; }
+.scrub-wrap { position: relative; padding: 10px 0 8px; cursor: pointer; touch-action: none; }
 .scrub-rail { position: relative; height: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.22); transition: height 0.14s var(--ease); }
 .scrub-wrap:hover .scrub-rail, .scrub-wrap.dragging .scrub-rail { height: 6px; }
 .scrub-buf { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.32); width: 0%; }
