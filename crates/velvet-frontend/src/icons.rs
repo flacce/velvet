@@ -8,6 +8,8 @@ pub fn icon(name: &'static str, small: bool) -> impl IntoView {
         "pause" => r#"<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>"#,
         "rewind" => r#"<path d="M11 19l-9-7 9-7v14z"/><path d="M22 19l-9-7 9-7v14z"/>"#,
         "forward" => r#"<path d="M13 5l9 7-9 7V5z"/><path d="M2 5l9 7-9 7V5z"/>"#,
+        "prev" => r#"<polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/>"#,
+        "next" => r#"<polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/>"#,
         "plus" => r#"<path d="M12 5v14M5 12h14"/>"#,
         "refresh" => r#"<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>"#,
         "folder" => r#"<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>"#,

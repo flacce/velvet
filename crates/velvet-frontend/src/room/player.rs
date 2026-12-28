@@ -20,15 +20,8 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
         manual_toggle_play(ctx, lang.get_untracked(), true);
     };
 
-    let seek_delta = move |delta: f64| {
-        let Some(v) = video_el() else { return; };
-        let dur = ctx.duration.get_untracked();
-        let next = (v.current_time() + delta).clamp(0.0, if dur > 0.0 { dur } else { f64::MAX });
-        v.set_current_time(next);
-        ctx.current_time.set(next);
-        ctx.send_ws(&WsClientMsg::Seek { position_secs: next });
-        ctx.show_hud(format!("{}{:.0}s", if delta >= 0.0 { "+" } else { "" }, delta));
-    };
+    let has_prev = move || ctx.adjacent_episode_reactive(-1).is_some();
+    let has_next = move || ctx.adjacent_episode_reactive(1).is_some();
 
     let scrubbing = RwSignal::new(false);
     let scrub_pos = RwSignal::new(0.0_f64);
@@ -236,17 +229,25 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
             </div>
             <div class="dock-row">
                 <div class="dock-group">
+                    <button class="dock-btn" type="button"
+                            prop:disabled=move || !has_prev()
+                            on:click=move |_| {
+                                ctx.switch_episode(-1, lang.get_untracked(), true);
+                            }
+                            title=move || lang.get().pick("上一集", "Previous Episode")>
+                        {icon("prev", true)}
+                    </button>
                     <button class="dock-btn" type="button" on:click=toggle_play
                             title=move || lang.get().pick("播放 / 暂停", "Play / Pause")>
                         {move || if ctx.playing.get() { icon("pause", true).into_any() } else { icon("play", true).into_any() }}
                     </button>
-                    <button class="dock-btn" type="button" on:click=move |_| seek_delta(-10.0)
-                            title=move || lang.get().pick("快退 10 秒", "Back 10s")>
-                        {icon("rewind", true)}
-                    </button>
-                    <button class="dock-btn" type="button" on:click=move |_| seek_delta(10.0)
-                            title=move || lang.get().pick("快进 10 秒", "Forward 10s")>
-                        {icon("forward", true)}
+                    <button class="dock-btn" type="button"
+                            prop:disabled=move || !has_next()
+                            on:click=move |_| {
+                                ctx.switch_episode(1, lang.get_untracked(), true);
+                            }
+                            title=move || lang.get().pick("下一集", "Next Episode")>
+                        {icon("next", true)}
                     </button>
                     <div class="vol-wrap">
                         <button class="dock-btn" type="button" on:click=move |_| {

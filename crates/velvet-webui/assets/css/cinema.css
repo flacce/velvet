@@ -194,6 +194,8 @@
 }
 .dock-btn:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
 .dock-btn:active { transform: scale(0.92); }
+.dock-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.dock-btn:disabled:hover { background: transparent; color: rgba(255, 255, 255, 0.9); }
 .dock-select {
   width: auto; background: rgba(255, 255, 255, 0.08); color: #fff;
   border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; padding: 3px 8px;

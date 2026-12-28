@@ -74,6 +74,7 @@ pub struct RoomCtx {
     pub controls_idle: RwSignal<bool>,
     pub controls_locked: RwSignal<bool>,
     pub lock_hint_visible: RwSignal<bool>,
+    pub auto_play_media_id: RwSignal<Option<Uuid>>,
     pub idle_timer: StoredValue<Option<TimeoutHandle>, LocalStorage>,
     pub lock_timer: StoredValue<Option<TimeoutHandle>, LocalStorage>,
 
@@ -109,6 +110,73 @@ impl RoomCtx {
             .get()
             .iter()
             .any(|m| Some(m.session_id) == me && m.is_host)
+    }
+
+    pub fn can_control(&self) -> bool {
+        let allow_guest = self
+            .room
+            .get_untracked()
+            .is_some_and(|r| r.settings.allow_guest_control);
+        if allow_guest {
+            return true;
+        }
+        let me = self.my_session_id.get_untracked();
+        self.members
+            .get_untracked()
+            .iter()
+            .any(|m| Some(m.session_id) == me && m.is_host)
+    }
+
+    pub fn adjacent_episode_reactive(&self, offset: isize) -> Option<PlaylistItem> {
+        let cur = self.current_media.get()?;
+        let list = self.playlist.get();
+        let idx = list
+            .iter()
+            .position(|it| it.media.id == cur.id)
+            .or_else(|| list.iter().position(|it| it.media.source == cur.source))?;
+        let target = idx as isize + offset;
+        if target < 0 || (target as usize) >= list.len() {
+            return None;
+        }
+        Some(list[target as usize].clone())
+    }
+
+    pub fn adjacent_episode(&self, offset: isize) -> Option<PlaylistItem> {
+        let cur = self.current_media.get_untracked()?;
+        let list = self.playlist.get_untracked();
+        let idx = list
+            .iter()
+            .position(|it| it.media.id == cur.id)
+            .or_else(|| list.iter().position(|it| it.media.source == cur.source))?;
+        let target = idx as isize + offset;
+        if target < 0 || (target as usize) >= list.len() {
+            return None;
+        }
+        Some(list[target as usize].clone())
+    }
+
+    pub fn switch_episode(&self, offset: isize, lang: Lang, auto_play: bool) -> bool {
+        let Some(target) = self.adjacent_episode(offset) else {
+            self.show_hud(
+                if offset < 0 {
+                    lang.pick("已经是第一集了", "Already at first episode")
+                } else {
+                    lang.pick("已经是最后一集了", "Already at last episode")
+                }
+                .to_string(),
+            );
+            return false;
+        };
+        if auto_play {
+            self.auto_play_media_id.set(Some(target.media.id));
+        }
+        self.send_ws(&WsClientMsg::SetMedia {
+            playlist_item_id: Some(target.id),
+            media: None,
+        });
+        let prefix = if offset < 0 { "⏮" } else { "⏭" };
+        self.show_hud(format!("{prefix} {}", target.media.title));
+        true
     }
 
     pub fn send_ws(&self, msg: &WsClientMsg) {

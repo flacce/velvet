@@ -90,6 +90,7 @@ pub fn RoomView(
         controls_idle: RwSignal::new(false),
         controls_locked: RwSignal::new(false),
         lock_hint_visible: RwSignal::new(false),
+        auto_play_media_id: RwSignal::new(None),
         idle_timer: StoredValue::new_local(None),
         lock_timer: StoredValue::new_local(None),
         qualities: RwSignal::new(Vec::new()),
@@ -288,10 +289,24 @@ pub fn RoomView(
             }
         }
     };
+    let maybe_auto_play_next = move || {
+        if let Some(target_id) = ctx.auto_play_media_id.get_untracked()
+            && ctx.current_media.get_untracked().is_some_and(|m| m.id == target_id)
+        {
+            ctx.auto_play_media_id.set(None);
+            if ctx.can_control() {
+                ctx.send_ws(&WsClientMsg::Play { position_secs: Some(0.0) });
+            }
+            if let Some(v) = video_el() {
+                let _ = v.play();
+            }
+        }
+    };
     let on_loadedmetadata = move |_| {
         ctx.media_ready.set(true);
         sync_duration();
         reconcile_playback(ctx);
+        maybe_auto_play_next();
     };
     let on_durationchange = move |_| {
         sync_duration();
@@ -302,6 +317,18 @@ pub fn RoomView(
         if ctx.pending_seek.get_untracked().is_some() {
             reconcile_playback(ctx);
         }
+        maybe_auto_play_next();
+    };
+    let on_ended = move |_| {
+        ctx.playing.set(false);
+        let auto_next = ctx
+            .room
+            .get_untracked()
+            .is_none_or(|r| r.settings.auto_next);
+        if !auto_next || !ctx.can_control() {
+            return;
+        }
+        ctx.switch_episode(1, lang.get_untracked(), true);
     };
     let on_video_pointerdown = move |ev: leptos::ev::PointerEvent| {
         let ptype = ev.pointer_type();
@@ -538,7 +565,7 @@ pub fn RoomView(
                            on:click=on_video_click
                            on:play=on_play on:pause=on_pause on:timeupdate=on_timeupdate
                            on:loadedmetadata=on_loadedmetadata on:durationchange=on_durationchange
-                           on:canplay=on_canplay
+                           on:canplay=on_canplay on:ended=on_ended
                            on:error=on_error></video>
                     <canvas id="r-dm-canvas"></canvas>
                     <Show when=move || ctx.controls_locked.get()>

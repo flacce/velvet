@@ -21,7 +21,7 @@ window.wasmBindings = bindings;
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: '/velvet-frontend-976f03b87d4273aa_bg.wasm' });
+    wasm = await init({ module_or_path: '/velvet-frontend-292ea6ce3761e7cf_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -36,6 +36,6 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 
 
 <script src="/media_bridge.js" type="module"></script>
-<link rel="modulepreload" href="/velvet-frontend-18c5c5687106d188.js" crossorigin="anonymous" integrity="sha384-zhB9va9LnjwBLl/S28XKyf0386PNK2PmBTOw7ExAsoYubBFJLqBbnCGctxmRnarK"><link rel="preload" href="/velvet-frontend-976f03b87d4273aa_bg.wasm" crossorigin="anonymous" integrity="sha384-VszypQhR3aK5UNvNN3b1ZZ46RySDJQQrCum7/g8/C1Vvog1nCwemnQnHCF8fkWw9" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="/velvet-frontend-18c5c5687106d188.js" crossorigin="anonymous" integrity="sha384-zhB9va9LnjwBLl/S28XKyf0386PNK2PmBTOw7ExAsoYubBFJLqBbnCGctxmRnarK"><link rel="preload" href="/velvet-frontend-292ea6ce3761e7cf_bg.wasm" crossorigin="anonymous" integrity="sha384-lsFFEbHtz1Cv5F4h9RZxUtUrt1O0atqYJ77c6Z3CiE+47BdCZMRhJAuYQPdmFqbL" as="fetch" type="application/wasm"></head>
 <body></body>
 </html>
