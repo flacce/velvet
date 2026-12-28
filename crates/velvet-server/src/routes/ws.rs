@@ -10,7 +10,7 @@ use axum::extract::{Path, Query, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
-use futures_util::{SinkExt, Stream, StreamExt};
+use futures_util::{SinkExt, StreamExt};
 use http::{HeaderValue, header};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
@@ -223,7 +223,7 @@ pub async fn sse_room_events(
         }
     });
 
-    let stream: impl Stream<Item = Result<Event, Infallible>> = UnboundedReceiverStream::new(event_rx);
+    let stream = UnboundedReceiverStream::new(event_rx);
     let sse = Sse::new(stream).keep_alive(
         KeepAlive::new()
             .interval(Duration::from_secs(15))
