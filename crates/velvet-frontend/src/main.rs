@@ -1,6 +1,8 @@
 mod api;
 mod app;
+mod audio;
 mod bridge;
+mod danmaku;
 mod i18n;
 mod icons;
 mod lobby;

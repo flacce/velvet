@@ -13,10 +13,9 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 use crate::api;
-use crate::bridge::{
-    bridge_audio_get_gain, bridge_audio_get_loudness, bridge_danmaku_get_enabled,
-    bridge_danmaku_get_opacity, bridge_destroy, bridge_init,
-};
+use crate::audio;
+use crate::bridge::{bridge_destroy, bridge_init};
+use crate::danmaku;
 use crate::i18n::use_lang;
 use crate::icons::icon;
 use crate::modals::ShortcutsModal;
@@ -123,18 +122,26 @@ pub fn RoomView(
         }
     });
 
-    // Init JS bridge after mount
+    // Init MSE media bridge + Rust/WASM audio & danmaku engines after mount
     Effect::new(move |_| {
         set_timeout(
             move || {
-                bridge_init("r-video", "r-dm-canvas");
-                ctx.dm_enabled.set(bridge_danmaku_get_enabled());
-                ctx.dm_opacity.set(bridge_danmaku_get_opacity());
-                ctx.audio_gain.set(bridge_audio_get_gain());
-                ctx.audio_loudness.set(bridge_audio_get_loudness());
+                bridge_init("r-video");
                 if let Some(v) = video_el() {
                     v.set_volume(ctx.volume.get_untracked());
+                    audio::init(&v);
+                    if let Some(canvas) = web_sys::window()
+                        .and_then(|w| w.document())
+                        .and_then(|d| d.get_element_by_id("r-dm-canvas"))
+                        .and_then(|el| el.dyn_into::<web_sys::HtmlCanvasElement>().ok())
+                    {
+                        danmaku::init(&canvas, &v);
+                    }
                 }
+                ctx.dm_enabled.set(danmaku::get_enabled());
+                ctx.dm_opacity.set(danmaku::get_opacity());
+                ctx.audio_gain.set(audio::get_gain());
+                ctx.audio_loudness.set(audio::get_loudness());
             },
             std::time::Duration::from_millis(50),
         );
@@ -212,6 +219,8 @@ pub fn RoomView(
         ctx.ws_disposed.set(true);
         clear_reconnect_timer(ctx);
         close_transports(ctx);
+        danmaku::destroy();
+        audio::destroy();
         bridge_destroy();
     });
 

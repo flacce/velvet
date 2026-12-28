@@ -159,8 +159,6 @@ mod tests {
             "/css/tokens.css",
             "/css/layout.css",
             "/css/cinema.css",
-            "/js/audio.js",
-            "/js/danmaku.js",
             "/js/player.js",
             "/vendor/hls-1.7.4.min.js",
             "/vendor/mpegts-1.8.2.js",

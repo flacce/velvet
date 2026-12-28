@@ -7,7 +7,8 @@ use wasm_bindgen::JsCast;
 use web_sys::{EventSource, MessageEvent, WebSocket};
 
 use crate::api;
-use crate::bridge::{bridge_attach, bridge_danmaku_load, bridge_danmaku_push_live, bridge_detach};
+use crate::bridge::{bridge_attach, bridge_detach};
+use crate::danmaku;
 use crate::i18n::Lang;
 use crate::storage::{get_str, get_token, now_ms, sse_url_for_room, ws_url_for_room, BILI_PLAY_PID_KEY};
 
@@ -262,10 +263,8 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
         if let Ok(ext) = api::fetch_media_danmaku(effective_pid, m.provider_kind, &m.source).await {
             all_dm.extend(ext.items);
         }
-        if ctx.attach_gen.get_untracked() == my_gen
-            && let Ok(json) = serde_json::to_string(&all_dm)
-        {
-            bridge_danmaku_load(&json);
+        if ctx.attach_gen.get_untracked() == my_gen {
+            danmaku::load(all_dm);
         }
 
         // Load BSB SponsorBlock skip segments (https://bsb.prts.cc) for Bilibili videos
@@ -563,9 +562,7 @@ pub(super) fn handle_server_msg(ctx: RoomCtx, msg: WsServerMsg) {
             });
         }
         WsServerMsg::Danmaku { item } => {
-            if let Ok(json) = serde_json::to_string(&item) {
-                bridge_danmaku_push_live(&json);
-            }
+            danmaku::push_live(item);
         }
         WsServerMsg::MediaChanged { media, state, .. } => {
             load_media(ctx, media, None);

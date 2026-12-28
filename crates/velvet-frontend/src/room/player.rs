@@ -3,10 +3,8 @@ use velvet_common::models::DanmakuMode;
 use velvet_common::ws::WsClientMsg;
 use wasm_bindgen::JsCast;
 
-use crate::bridge::{
-    bridge_audio_reset, bridge_audio_set_gain, bridge_audio_set_loudness,
-    bridge_danmaku_set_enabled, bridge_danmaku_set_opacity,
-};
+use crate::audio;
+use crate::danmaku;
 use crate::i18n::use_lang;
 use crate::icons::icon;
 use crate::storage::{format_time, set_str, SKIP_SPONSOR_KEY, THEATER_KEY, VOL_KEY};
@@ -246,7 +244,7 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
                             on:click=move |_| {
                                 let next = !ctx.dm_enabled.get_untracked();
                                 ctx.dm_enabled.set(next);
-                                bridge_danmaku_set_enabled(next);
+                                danmaku::set_enabled(next);
                             }>
                         {move || if ctx.dm_enabled.get() { lang.get().pick("弹", "DM") } else { lang.get().pick("关", "Off") }}
                     </button>
@@ -325,7 +323,7 @@ pub fn ComposerBar(ctx: RoomCtx) -> impl IntoView {
                            on:change=move |ev| {
                                let on = event_target_checked(&ev);
                                ctx.dm_enabled.set(on);
-                               bridge_danmaku_set_enabled(on);
+                               danmaku::set_enabled(on);
                            } />
                     <span class="track"></span>
                     <span>{move || lang.get().pick("弹幕", "Danmaku")}</span>
@@ -335,7 +333,7 @@ pub fn ComposerBar(ctx: RoomCtx) -> impl IntoView {
                        on:input=move |ev| {
                            if let Ok(op) = event_target_value(&ev).parse::<f64>() {
                                ctx.dm_opacity.set(op);
-                               bridge_danmaku_set_opacity(op);
+                               danmaku::set_opacity(op);
                            }
                        } />
                 <div class="swatches">
@@ -382,14 +380,14 @@ pub fn ComposerBar(ctx: RoomCtx) -> impl IntoView {
                        on:input=move |ev| {
                            if let Ok(pct) = event_target_value(&ev).parse::<f64>() {
                                ctx.audio_gain.set(pct);
-                               bridge_audio_set_gain(pct);
+                               audio::set_gain_pct(pct);
                            }
                        } />
                 <span class={move || if ctx.audio_gain.get() > 100.0 { "pct boost" } else { "pct" }}>
                     {move || format!("{:.0}%", ctx.audio_gain.get())}
                 </span>
                 <button class="btn sm outline" type="button" on:click=move |_| {
-                    bridge_audio_reset();
+                    audio::reset();
                     ctx.audio_gain.set(100.0);
                     ctx.audio_loudness.set(false);
                 }>"100%"</button>
@@ -398,7 +396,7 @@ pub fn ComposerBar(ctx: RoomCtx) -> impl IntoView {
                            on:change=move |ev| {
                                let on = event_target_checked(&ev);
                                ctx.audio_loudness.set(on);
-                               bridge_audio_set_loudness(on);
+                               audio::set_loudness(on);
                            } />
                     <span class="track"></span>
                     <span>{move || lang.get().pick("响度均衡", "Loudness")}</span>
