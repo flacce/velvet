@@ -209,7 +209,7 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
                             <option value=format!("{r}")>{format!("{r}×")}</option>
                         }).collect_view()}
                     </select>
-                    <button class="dock-btn" type="button"
+                    <button class="dock-btn theater-btn" type="button"
                             title=move || lang.get().pick("剧场模式", "Theater Mode")
                             on:click=move |_| {
                                 let next = !ctx.theater.get_untracked();
@@ -225,7 +225,13 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
                                 if doc.fullscreen_element().is_some() {
                                     doc.exit_fullscreen();
                                 } else if let Some(stage) = doc.get_element_by_id("r-stage") {
-                                    let _ = stage.request_fullscreen();
+                                    if stage.request_fullscreen().is_err()
+                                        && let Some(v) = video_el()
+                                        && let Ok(func) = js_sys::Reflect::get(&v, &"webkitEnterFullscreen".into())
+                                        && let Some(f) = func.dyn_ref::<js_sys::Function>()
+                                    {
+                                        let _ = f.call0(&v);
+                                    }
                                 }
                             }>
                         {icon("fullscreen", true)}
@@ -295,7 +301,7 @@ pub fn ComposerBar(ctx: RoomCtx) -> impl IntoView {
                                send_dm();
                            }
                        } />
-                <button class="btn sm primary" type="button" on:click=move |_| send_dm()>
+                <button class="btn sm primary dm-send-btn" type="button" on:click=move |_| send_dm()>
                     {icon("send", true)}
                     <span>{move || lang.get().pick("发送", "Send")}</span>
                 </button>

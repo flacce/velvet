@@ -316,7 +316,7 @@ pub fn RoomView(
 
     view! {
         <div class="room-head">
-            <div class="row">
+            <div class="row room-title-row">
                 <button class="btn ghost sm" type="button" on:click=move |_| on_leave.run(())>
                     {icon("back", true)}
                     <span>{move || lang.get().pick("返回大厅", "Lobby")}</span>
@@ -373,7 +373,7 @@ pub fn RoomView(
                     </select>
                 </Show>
                 <span class="badge eng">{move || ctx.engine_hint.get()}</span>
-                <button class="btn ghost sm icon-pill" type="button" on:click=move |_| ctx.show_shortcuts.set(true)>
+                <button id="r-shortcuts-btn" class="btn ghost sm icon-pill" type="button" on:click=move |_| ctx.show_shortcuts.set(true)>
                     {icon("keyboard", true)}<span>"?"</span>
                 </button>
             </div>
@@ -390,54 +390,56 @@ pub fn RoomView(
                     <Show when=move || ctx.hud_text.get().is_some()>
                         <div class="stage-hud">{move || ctx.hud_text.get().unwrap_or_default()}</div>
                     </Show>
-                    <Show when=move || ctx.autoplay_blocked.get() && ctx.current_media.get().is_some()>
-                        <div class="resume-pill">
-                            <button type="button" class="resume-jump" on:click=move |_| {
-                                ctx.autoplay_blocked.set(false);
-                                reconcile_playback(ctx);
-                            }>
-                                {move || lang.get().pick("浏览器拦截了自动播放，点击同步播放", "Autoplay blocked — click to sync")}
-                            </button>
-                        </div>
-                    </Show>
-                    {
-                        let active_resume = move || {
-                            let (src, pos) = ctx.pending_resume.get()?;
-                            let cur = ctx.current_media.get()?;
-                            (cur.source == src && pos > 10.0).then_some(pos)
-                        };
-                        view! {
-                            <Show when=move || active_resume().is_some()>
-                                <div class="resume-pill">
-                                    <button type="button" class="resume-jump" on:click=move |_| {
-                                        if let Some(pos) = active_resume() {
-                                            if let Some(v) = video_el() {
-                                                v.set_current_time(pos);
+                    <div class="stage-pills">
+                        <Show when=move || ctx.autoplay_blocked.get() && ctx.current_media.get().is_some()>
+                            <div class="resume-pill">
+                                <button type="button" class="resume-jump" on:click=move |_| {
+                                    ctx.autoplay_blocked.set(false);
+                                    reconcile_playback(ctx);
+                                }>
+                                    {move || lang.get().pick("浏览器拦截了自动播放，点击同步播放", "Autoplay blocked — click to sync")}
+                                </button>
+                            </div>
+                        </Show>
+                        {
+                            let active_resume = move || {
+                                let (src, pos) = ctx.pending_resume.get()?;
+                                let cur = ctx.current_media.get()?;
+                                (cur.source == src && pos > 10.0).then_some(pos)
+                            };
+                            view! {
+                                <Show when=move || active_resume().is_some()>
+                                    <div class="resume-pill">
+                                        <button type="button" class="resume-jump" on:click=move |_| {
+                                            if let Some(pos) = active_resume() {
+                                                if let Some(v) = video_el() {
+                                                    v.set_current_time(pos);
+                                                }
+                                                ctx.current_time.set(pos);
+                                                ctx.send_ws(&WsClientMsg::Seek { position_secs: pos });
+                                                ctx.pending_resume.set(None);
+                                                ctx.show_hud(format!(
+                                                    "{} {}",
+                                                    lang.get_untracked().pick("已跳转至", "Resumed at"),
+                                                    format_time(pos)
+                                                ));
                                             }
-                                            ctx.current_time.set(pos);
-                                            ctx.send_ws(&WsClientMsg::Seek { position_secs: pos });
-                                            ctx.pending_resume.set(None);
-                                            ctx.show_hud(format!(
-                                                "{} {}",
-                                                lang.get_untracked().pick("已跳转至", "Resumed at"),
-                                                format_time(pos)
-                                            ));
-                                        }
-                                    }>
-                                        {move || {
-                                            let t = active_resume().map(format_time).unwrap_or_default();
-                                            format!("{} {t}", lang.get().pick("继续观看", "Resume at"))
-                                        }}
-                                    </button>
-                                    <button type="button" class="resume-dismiss"
-                                            title=move || lang.get().pick("关闭", "Dismiss")
-                                            on:click=move |_| ctx.pending_resume.set(None)>
-                                        {icon("close", true)}
-                                    </button>
-                                </div>
-                            </Show>
+                                        }>
+                                            {move || {
+                                                let t = active_resume().map(format_time).unwrap_or_default();
+                                                format!("{} {t}", lang.get().pick("继续观看", "Resume at"))
+                                            }}
+                                        </button>
+                                        <button type="button" class="resume-dismiss"
+                                                title=move || lang.get().pick("关闭", "Dismiss")
+                                                on:click=move |_| ctx.pending_resume.set(None)>
+                                            {icon("close", true)}
+                                        </button>
+                                    </div>
+                                </Show>
+                            }
                         }
-                    }
+                    </div>
                     <Show when=move || ctx.current_media.get().is_none()>
                         <div class="empty">
                             {icon("film", false)}

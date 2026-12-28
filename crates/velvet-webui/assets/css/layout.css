@@ -218,12 +218,28 @@ label > input, label > select { margin-top: 5px; }
 .auth-status.err { color: var(--accent2); }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
 @media (max-width: 640px) {
+  body { background-attachment: scroll; }
+  input:not([type="range"]):not([type="checkbox"]), textarea { font-size: 16px; }
   .form-grid { grid-template-columns: 1fr; }
-  #topbar { padding: env(safe-area-inset-top) 12px 0; gap: 6px; }
+  #topbar { padding: env(safe-area-inset-top) 10px 0; gap: 6px; min-height: 52px; }
+  #brand { font-size: 15px; gap: 7px; flex-shrink: 0; }
+  .brand-mark { width: 28px; height: 28px; border-radius: 8px; }
   #brand small { display: none; }
-  #topnav { gap: 4px; }
-  #view { padding: 12px 10px 20px; }
+  #topnav { gap: 4px; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #topnav::-webkit-scrollbar { display: none; }
+  #topnav .btn { padding: 6px 8px; flex-shrink: 0; }
+  #topnav .btn span { display: none; }
+  #whoami { padding: 6px 8px; max-width: 112px; }
+  #whoami span { display: inline; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+  .lang-toggle { padding: 5px 9px; flex-shrink: 0; }
+  #view { padding: 10px 8px 20px; }
   .card { padding: 12px; border-radius: 12px; }
+  .overlay { padding: 10px; }
+  .modal { padding: 16px; max-height: 90dvh; border-radius: 14px; }
+  .auth-tabs, .cat-tabs { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .btn.icon-btn { width: 32px; height: 32px; }
+  #toast { bottom: max(16px, env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); }
+  #toast div { text-align: center; word-break: break-word; }
 }
 
 .cat-tabs {
