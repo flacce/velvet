@@ -321,7 +321,7 @@ pub async fn probe_and_rank_urls(
         }
     };
 
-    if let Some((best_ms, _, ref best_url)) = healthy.first() {
+    if let Some((best_ms, _, best_url)) = healthy.first() {
         let best_host = url::Url::parse(best_url)
             .ok()
             .and_then(|u| u.host_str().map(str::to_string))
