@@ -472,19 +472,22 @@ pub fn AddMediaModal(ctx: RoomCtx) -> impl IntoView {
                                     }>
                                         {if is_dir { icon("folder", true).into_any() } else { icon("video", true).into_any() }}
                                         <span class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{e.name}</span>
-                                        <Show when=move || is_dir>
-                                            <button class="btn sm outline" type="button"
-                                                    disabled=move || adding_folder.get()
-                                                    on:click=move |ev| {
-                                                        ev.stop_propagation();
-                                                        if let Some(pid) = sel_provider.get_untracked() {
-                                                            add_folder_by_path(pid, folder_path.clone());
-                                                        }
-                                                    }>
-                                                {icon("plus", true)}
-                                                <span>{move || lang.get().pick("加入", "Add")}</span>
-                                            </button>
-                                        </Show>
+                                        {is_dir.then(|| {
+                                            let fp = folder_path.clone();
+                                            view! {
+                                                <button class="btn sm outline" type="button"
+                                                        disabled=move || adding_folder.get()
+                                                        on:click=move |ev| {
+                                                            ev.stop_propagation();
+                                                            if let Some(pid) = sel_provider.get_untracked() {
+                                                                add_folder_by_path(pid, fp.clone());
+                                                            }
+                                                        }>
+                                                    {icon("plus", true)}
+                                                    <span>{move || lang.get().pick("加入", "Add")}</span>
+                                                </button>
+                                            }
+                                        })}
                                     </li>
                                 }
                             }
