@@ -101,8 +101,8 @@ impl BilibiliProvider {
     pub fn new() -> Self {
         let client = reqwest::Client::builder()
             .user_agent(BILI_USER_AGENT)
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(20))
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(8))
             .build()
             .unwrap_or_default();
         Self {

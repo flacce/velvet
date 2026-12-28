@@ -624,7 +624,9 @@ impl AlistProvider {
         };
 
         let engine_hint = engine_hint_for(&sniff);
-        let use_proxy = sniff.needs_remux || !headers.is_empty();
+        // Always proxy OpenList upstream links through Velvet so browser CORS,
+        // Referer/UA requirements, and HTTP/HTTPS mixed-content blocks do not break playback.
+        let use_proxy = true;
 
         let resolved = ResolvedMedia {
             url: Some(final_url),

@@ -79,11 +79,53 @@ pub async fn resolve_media(
         .await?;
 
     let mut resolved = if cfg.kind == ProviderKind::Bilibili {
-        match state
-            .providers
-            .bilibili_resolve_with_options(&cfg, &req.target, req.quality, req.cdn.as_deref())
-            .await?
-        {
+        // Build failover list: requested/primary config first, then any other enabled Bilibili accounts.
+        let mut candidates = vec![cfg.clone()];
+        if let Ok(all_providers) = state.storage.list_providers().await {
+            for p in all_providers {
+                if p.enabled && p.kind == ProviderKind::Bilibili && p.id != cfg.id {
+                    candidates.push(p);
+                }
+            }
+        }
+        // If caller passed an ad-hoc empty config, try stored enabled accounts before ad-hoc.
+        if cfg.id.is_nil() && candidates.len() > 1 {
+            let adhoc = candidates.remove(0);
+            candidates.push(adhoc);
+        }
+
+        let mut last_err: Option<AppError> = None;
+        let mut chosen: Option<(ProviderConfig, BiliResolveOutput)> = None;
+        for cand in candidates {
+            match state
+                .providers
+                .bilibili_resolve_with_options(&cand, &req.target, req.quality, req.cdn.as_deref())
+                .await
+            {
+                Ok(out) => {
+                    chosen = Some((cand, out));
+                    break;
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        provider_id = %cand.id,
+                        provider_name = %cand.name,
+                        %err,
+                        "bilibili resolve failed, trying next enabled account"
+                    );
+                    last_err = Some(err);
+                }
+            }
+        }
+        let (used_cfg, output) = match chosen {
+            Some(pair) => pair,
+            None => {
+                return Err(last_err
+                    .unwrap_or_else(|| AppError::Provider("所有 B 站账号均解析失败".into()))
+                    .into());
+            }
+        };
+        match output {
             BiliResolveOutput::Dash(dash) => {
                 let mut video_urls = vec![dash.video.url.clone()];
                 video_urls.extend(dash.video.fallback_urls.iter().cloned());
@@ -158,7 +200,7 @@ pub async fn resolve_media(
                 }));
             }
             BiliResolveOutput::Direct(media) => {
-                let key = resolve_cache_key(&cfg, &req.target, req.quality, req.cdn.as_deref());
+                let key = resolve_cache_key(&used_cfg, &req.target, req.quality, req.cdn.as_deref());
                 state.resolve_cache.insert(key, media.clone()).await;
                 media
             }

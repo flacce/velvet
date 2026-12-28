@@ -193,6 +193,78 @@ pub fn AddMediaModal(ctx: RoomCtx) -> impl IntoView {
         });
     };
 
+    let adding_folder = RwSignal::new(false);
+
+    let add_entries_batch = move |pid: Uuid, items: Vec<ProviderEntry>| {
+        let mut files: Vec<ProviderEntry> = items.into_iter().filter(|e| !e.is_dir).collect();
+        if files.is_empty() {
+            err.set(lang.get_untracked().pick("该文件夹下没有可添加的媒体文件", "No playable files in this folder").to_string());
+            return;
+        }
+        files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        let pk = providers
+            .get_untracked()
+            .into_iter()
+            .find(|p| p.id == pid)
+            .map(|p| p.kind)
+            .unwrap_or(ProviderKind::Local);
+        let rid = ctx.room_id.get_untracked();
+        adding_folder.set(true);
+        err.set(String::new());
+        spawn_local(async move {
+            let mut added = 0usize;
+            for entry in files {
+                let req = AddPlaylistItemRequest {
+                    title: entry.name,
+                    kind: entry.media_kind.unwrap_or(MediaKind::Video),
+                    provider_id: Some(pid),
+                    provider_kind: pk,
+                    source: entry.path,
+                    duration_secs: None,
+                    thumbnail: entry.thumbnail,
+                    headers: BTreeMap::new(),
+                    subtitles: Vec::new(),
+                };
+                match api::add_playlist_item(&rid, &req).await {
+                    Ok(item) => {
+                        let is_first = ctx.current_media.get_untracked().is_none() && added == 0;
+                        ctx.playlist.update(|p| p.push(item.clone()));
+                        if is_first {
+                            ctx.send_ws(&WsClientMsg::SetMedia {
+                                playlist_item_id: Some(item.id),
+                                media: None,
+                            });
+                        }
+                        added += 1;
+                    }
+                    Err(e) => err.set(e),
+                }
+            }
+            adding_folder.set(false);
+            if added > 0 {
+                ctx.toast.run((
+                    format!("{} {added} {}", lang.get_untracked().pick("已添加", "Added"), lang.get_untracked().pick("个文件", "files")),
+                    false,
+                ));
+                ctx.show_add_media.set(false);
+            }
+        });
+    };
+
+    let add_folder_by_path = move |pid: Uuid, folder_path: String| {
+        adding_folder.set(true);
+        err.set(String::new());
+        spawn_local(async move {
+            match api::browse_media(pid, &folder_path).await {
+                Ok(resp) => add_entries_batch(pid, resp.entries),
+                Err(e) => {
+                    adding_folder.set(false);
+                    err.set(e);
+                }
+            }
+        });
+    };
+
     let add_and_close = move |req: AddPlaylistItemRequest| {
         let rid = ctx.room_id.get_untracked();
         spawn_local(async move {
@@ -348,13 +420,36 @@ pub fn AddMediaModal(ctx: RoomCtx) -> impl IntoView {
                                 load_dir(pid, parent);
                             }
                         }>{icon("back", true)}</button>
+                        <button class="btn sm primary" type="button"
+                                disabled=move || adding_folder.get() || entries.get().iter().all(|e| e.is_dir)
+                                on:click=move |_| {
+                                    if let Some(pid) = sel_provider.get_untracked() {
+                                        add_entries_batch(pid, entries.get_untracked());
+                                    }
+                                }>
+                            {icon("plus", true)}
+                            <span>{move || {
+                                let cnt = entries.get().iter().filter(|e| !e.is_dir).count();
+                                if adding_folder.get() {
+                                    lang.get().pick("添加中…", "Adding…").to_string()
+                                } else {
+                                    format!("{} ({cnt})", lang.get().pick("加入全部", "Add All"))
+                                }
+                            }}</span>
+                        </button>
                     </div>
+                    <div class="hint" style="margin-bottom:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                        {move || cur_path.get()}
+                    </div>
+                    <p class="error">{move || err.get()}</p>
                     <ul class="list" style="max-height:280px;overflow:auto">
                         <For
                             each=move || entries.get()
                             key=|e| e.path.clone()
                             children=move |e| {
                                 let entry = e.clone();
+                                let folder_path = entry.path.clone();
+                                let is_dir = entry.is_dir;
                                 view! {
                                     <li class="click" on:click=move |_| {
                                         let Some(pid) = sel_provider.get() else { return; };
@@ -375,8 +470,21 @@ pub fn AddMediaModal(ctx: RoomCtx) -> impl IntoView {
                                             });
                                         }
                                     }>
-                                        {if e.is_dir { icon("folder", true).into_any() } else { icon("video", true).into_any() }}
-                                        <span class="grow">{e.name}</span>
+                                        {if is_dir { icon("folder", true).into_any() } else { icon("video", true).into_any() }}
+                                        <span class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{e.name}</span>
+                                        <Show when=move || is_dir>
+                                            <button class="btn sm outline" type="button"
+                                                    disabled=move || adding_folder.get()
+                                                    on:click=move |ev| {
+                                                        ev.stop_propagation();
+                                                        if let Some(pid) = sel_provider.get_untracked() {
+                                                            add_folder_by_path(pid, folder_path.clone());
+                                                        }
+                                                    }>
+                                                {icon("plus", true)}
+                                                <span>{move || lang.get().pick("加入", "Add")}</span>
+                                            </button>
+                                        </Show>
                                     </li>
                                 }
                             }
