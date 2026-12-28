@@ -32,7 +32,7 @@ fn playlist_group_info(item: &PlaylistItem) -> Option<(String, String)> {
             let bvid = extract_bvid_key(&item.media.source)?;
             Some((format!("bili:{bvid}"), bvid))
         }
-        ProviderKind::Alist | ProviderKind::Local | ProviderKind::Webdav | ProviderKind::Emby | ProviderKind::Jellyfin => {
+        ProviderKind::Alist | ProviderKind::Local => {
             let src = item.media.source.trim().trim_end_matches('/');
             let slash = src.rfind('/')?;
             if slash == 0 {
