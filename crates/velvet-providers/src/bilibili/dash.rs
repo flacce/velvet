@@ -12,7 +12,7 @@ static MCDN_RESOURCE_RE: LazyLock<Regex> =
 
 /// Bilibili CDN list ported from PiliPlus `CDNService`.
 pub(super) const BILI_CDNS: &[(&str, &str, Option<&str>)] = &[
-    ("backupUrl", "自动优选（避开 PCDN）", None),
+    ("backupUrl", "测速自动优选（避开 PCDN）", None),
     ("baseUrl", "默认直连", None),
     ("ali", "阿里云 (ali)", Some("upos-sz-mirrorali.bilivideo.com")),
     ("alib", "阿里云 (alib)", Some("upos-sz-mirroralib.bilivideo.com")),
@@ -180,6 +180,17 @@ pub struct BiliDashStreamInfo {
     pub index_range: Option<String>,
 }
 
+const AUTO_PROBE_HOSTS: &[&str] = &[
+    "upos-sz-mirrorali.bilivideo.com",
+    "upos-sz-mirrorcos.bilivideo.com",
+    "upos-sz-mirrorhw.bilivideo.com",
+    "upos-sz-mirrorcosb.bilivideo.com",
+    "upos-sz-mirroralib.bilivideo.com",
+];
+
+const MAX_PROBE_CANDIDATES: usize = 6;
+const PROBE_TIMEOUT_MS: u64 = 2000;
+
 /// Builds deduplicated fallback URLs for a Bilibili DASH stream (raw candidates + ali/cos mirrors).
 pub fn build_bili_fallback_urls(primary: &str, candidates: &[String]) -> Vec<String> {
     let mut out = Vec::new();
@@ -202,6 +213,149 @@ pub fn build_bili_fallback_urls(primary: &str, candidates: &[String]) -> Vec<Str
         push_unique(c.clone());
     }
     out
+}
+
+/// Builds a bounded, deduplicated list of candidate URLs for parallel CDN speed probing.
+pub fn build_bili_probe_urls(primary: &str, candidates: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut push_unique = |u: String| {
+        if out.len() < MAX_PROBE_CANDIDATES && !u.is_empty() && !out.contains(&u) {
+            out.push(u);
+        }
+    };
+    push_unique(primary.to_string());
+    let base = candidates
+        .iter()
+        .map(String::as_str)
+        .find(|c| !c.is_empty() && c.contains("/upgcxcode/"))
+        .or_else(|| (!primary.is_empty() && primary.contains("/upgcxcode/")).then_some(primary));
+    if let Some(base) = base {
+        for host in AUTO_PROBE_HOSTS {
+            if let Some(rewritten) = rewrite_url_host(base, host) {
+                push_unique(rewritten);
+            }
+        }
+    }
+    for c in candidates {
+        push_unique(c.clone());
+    }
+    out
+}
+
+/// Concurrently probes candidate CDN URLs with a small Range request and returns `(best_url, fallback_urls)`.
+/// Healthy `200`/`206` URLs are ordered by lowest latency; failed/timed-out URLs stay at the tail as fallbacks.
+pub async fn probe_and_rank_urls(
+    client: &reqwest::Client,
+    primary: String,
+    fallbacks: Vec<String>,
+    candidates: &[String],
+    headers: &BTreeMap<String, String>,
+    stream_label: &str,
+) -> (String, Vec<String>) {
+    let probe_urls = build_bili_probe_urls(&primary, candidates);
+    if probe_urls.len() <= 1 {
+        return (primary, fallbacks);
+    }
+
+    let mut join_set = tokio::task::JoinSet::new();
+    for (idx, target_url) in probe_urls.iter().cloned().enumerate() {
+        let client = client.clone();
+        let headers = headers.clone();
+        join_set.spawn(async move {
+            let start = std::time::Instant::now();
+            let mut req = client.get(&target_url).header("Range", "bytes=0-65535");
+            for (k, v) in &headers {
+                req = req.header(k.as_str(), v.as_str());
+            }
+            let fut = async {
+                let mut resp = req.send().await.ok()?;
+                let status = resp.status();
+                if status != reqwest::StatusCode::PARTIAL_CONTENT && status != reqwest::StatusCode::OK
+                {
+                    return None;
+                }
+                // Confirm the server actually delivers payload bytes, not just headers.
+                let _ = resp.chunk().await.ok()?;
+                Some((status.as_u16(), start.elapsed().as_millis() as u64))
+            };
+            let res = tokio::time::timeout(
+                std::time::Duration::from_millis(PROBE_TIMEOUT_MS),
+                fut,
+            )
+            .await
+            .ok()
+            .flatten();
+            (idx, target_url, res)
+        });
+    }
+
+    let mut healthy: Vec<(u64, usize, String)> = Vec::new();
+    let mut unhealthy: Vec<(usize, String)> = Vec::new();
+
+    while let Some(joined) = join_set.join_next().await {
+        if let Ok((idx, target_url, outcome)) = joined {
+            let host = url::Url::parse(&target_url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string))
+                .unwrap_or_default();
+            match outcome {
+                Some((status, ms)) => {
+                    tracing::debug!(stream = stream_label, %host, status, latency_ms = ms, "bili cdn probe ok");
+                    healthy.push((ms, idx, target_url));
+                }
+                None => {
+                    tracing::debug!(stream = stream_label, %host, "bili cdn probe failed");
+                    unhealthy.push((idx, target_url));
+                }
+            }
+        }
+    }
+
+    healthy.sort_by_key(|(ms, idx, _)| (*ms, *idx));
+    unhealthy.sort_by_key(|(idx, _)| *idx);
+
+    let mut ordered = Vec::new();
+    let mut push_unique = |u: String| {
+        if !u.is_empty() && !ordered.contains(&u) {
+            ordered.push(u);
+        }
+    };
+
+    if let Some((best_ms, _, ref best_url)) = healthy.first() {
+        let best_host = url::Url::parse(best_url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))
+            .unwrap_or_default();
+        tracing::info!(
+            stream = stream_label,
+            %best_host,
+            latency_ms = best_ms,
+            healthy_count = healthy.len(),
+            total_probed = probe_urls.len(),
+            "selected fastest bili CDN"
+        );
+    } else {
+        tracing::warn!(
+            stream = stream_label,
+            total_probed = probe_urls.len(),
+            "no healthy bili CDN responded during probe, keeping original order"
+        );
+        return (primary, fallbacks);
+    }
+
+    for (_, _, u) in healthy {
+        push_unique(u);
+    }
+    for (_, u) in unhealthy {
+        push_unique(u);
+    }
+    push_unique(primary);
+    for u in fallbacks {
+        push_unique(u);
+    }
+
+    let best = ordered.remove(0);
+    (best, ordered)
 }
 
 /// Resolved Bilibili DASH playback bundle.
@@ -508,5 +662,24 @@ mod tests {
         assert!(xml.contains("<BaseURL>/api/media/segment/a?x=1&amp;y=2</BaseURL>"));
         assert!(xml.contains("indexRange=\"1000-1999\""));
         assert!(xml.contains("range=\"0-999\""));
+    }
+
+    #[test]
+    fn build_bili_probe_urls_dedupes_and_caps() {
+        let primary = "https://upos-sz-mirrorhw.bilivideo.com/upgcxcode/12/34/file.m4s?e=1";
+        let candidates = vec![
+            primary.to_string(),
+            "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12/34/file.m4s?e=1".to_string(),
+            "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12/34/file.m4s?e=1".to_string(),
+        ];
+        let probed = build_bili_probe_urls(primary, &candidates);
+        assert!(probed.len() <= MAX_PROBE_CANDIDATES);
+        assert_eq!(probed[0], primary);
+        assert!(probed.iter().any(|u| u.contains("upos-sz-mirrorali.bilivideo.com")));
+        assert!(probed.iter().any(|u| u.contains("upos-sz-mirrorcos.bilivideo.com")));
+        let mut uniq = probed.clone();
+        uniq.sort();
+        uniq.dedup();
+        assert_eq!(uniq.len(), probed.len());
     }
 }

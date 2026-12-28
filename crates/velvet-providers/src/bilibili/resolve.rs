@@ -13,8 +13,8 @@ use crate::bili_wbi::{current_unix_secs, sign_wbi_query};
 
 use super::dash::{
     BILI_CDNS, BiliDashData, BiliDashResolved, BiliDashStreamInfo, bili_cdn_options,
-    build_bili_fallback_urls, pick_preferred_dash_stream, rewrite_bili_cdn_url,
-    stream_candidate_urls,
+    build_bili_fallback_urls, pick_preferred_dash_stream, probe_and_rank_urls,
+    rewrite_bili_cdn_url, stream_candidate_urls,
 };
 use super::{BiliApiResponse, BiliVideoId, BilibiliProvider, parse_bilibili_id, parse_bilibili_page};
 
@@ -482,46 +482,79 @@ impl BilibiliProvider {
 
             if let Some(v_stream) = pick_preferred_dash_stream(&dash.video, active_quality) {
                 let v_candidates = stream_candidate_urls(v_stream);
-                let v_url = rewrite_bili_cdn_url(&v_candidates, selected_cdn);
-                let a_info = dash
+                let v_url_initial = rewrite_bili_cdn_url(&v_candidates, selected_cdn);
+                let v_fallbacks_initial = build_bili_fallback_urls(&v_url_initial, &v_candidates);
+
+                let a_stream_opt = dash
                     .audio
                     .iter()
                     .filter(|s| !s.base_url.is_empty())
-                    .max_by_key(|s| s.bandwidth)
-                    .map(|a_stream| {
-                        let a_candidates = stream_candidate_urls(a_stream);
-                        let a_url = rewrite_bili_cdn_url(&a_candidates, selected_cdn);
-                        let a_fallbacks = build_bili_fallback_urls(&a_url, &a_candidates);
-                        BiliDashStreamInfo {
-                            id: a_stream.id,
-                            url: a_url,
-                            fallback_urls: a_fallbacks,
-                            mime_type: if a_stream.mime_type.is_empty() {
-                                "audio/mp4".to_string()
-                            } else {
-                                a_stream.mime_type.clone()
-                            },
-                            codecs: if a_stream.codecs.is_empty() {
-                                "mp4a.40.2".to_string()
-                            } else {
-                                a_stream.codecs.clone()
-                            },
-                            bandwidth: a_stream.bandwidth,
-                            width: None,
-                            height: None,
-                            frame_rate: None,
-                            init_range: a_stream
-                                .segment_base
-                                .as_ref()
-                                .and_then(|b| b.initialization.clone()),
-                            index_range: a_stream
-                                .segment_base
-                                .as_ref()
-                                .and_then(|b| b.index_range.clone()),
-                        }
-                    });
+                    .max_by_key(|s| s.bandwidth);
 
-                let v_fallbacks = build_bili_fallback_urls(&v_url, &v_candidates);
+                let a_candidates = a_stream_opt.map(stream_candidate_urls).unwrap_or_default();
+                let a_url_initial = a_stream_opt
+                    .map(|_| rewrite_bili_cdn_url(&a_candidates, selected_cdn))
+                    .unwrap_or_default();
+                let a_fallbacks_initial = if a_stream_opt.is_some() {
+                    build_bili_fallback_urls(&a_url_initial, &a_candidates)
+                } else {
+                    Vec::new()
+                };
+
+                let ((v_url, v_fallbacks), (a_url, a_fallbacks)) = if selected_cdn == "backupUrl" {
+                    let v_probe = probe_and_rank_urls(
+                        &self.client,
+                        v_url_initial,
+                        v_fallbacks_initial,
+                        &v_candidates,
+                        &headers,
+                        "video",
+                    );
+                    if a_stream_opt.is_some() {
+                        let a_probe = probe_and_rank_urls(
+                            &self.client,
+                            a_url_initial,
+                            a_fallbacks_initial,
+                            &a_candidates,
+                            &headers,
+                            "audio",
+                        );
+                        tokio::join!(v_probe, a_probe)
+                    } else {
+                        (v_probe.await, (String::new(), Vec::new()))
+                    }
+                } else {
+                    ((v_url_initial, v_fallbacks_initial), (a_url_initial, a_fallbacks_initial))
+                };
+
+                let a_info = a_stream_opt.map(|a_stream| BiliDashStreamInfo {
+                    id: a_stream.id,
+                    url: a_url,
+                    fallback_urls: a_fallbacks,
+                    mime_type: if a_stream.mime_type.is_empty() {
+                        "audio/mp4".to_string()
+                    } else {
+                        a_stream.mime_type.clone()
+                    },
+                    codecs: if a_stream.codecs.is_empty() {
+                        "mp4a.40.2".to_string()
+                    } else {
+                        a_stream.codecs.clone()
+                    },
+                    bandwidth: a_stream.bandwidth,
+                    width: None,
+                    height: None,
+                    frame_rate: None,
+                    init_range: a_stream
+                        .segment_base
+                        .as_ref()
+                        .and_then(|b| b.initialization.clone()),
+                    index_range: a_stream
+                        .segment_base
+                        .as_ref()
+                        .and_then(|b| b.index_range.clone()),
+                });
+
                 let v_info = BiliDashStreamInfo {
                     id: v_stream.id,
                     url: v_url,
