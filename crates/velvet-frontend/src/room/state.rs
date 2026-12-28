@@ -38,6 +38,7 @@ pub struct RoomCtx {
     pub ws_label: RwSignal<String>,
     pub rtt_ms: RwSignal<Option<i64>>,
     pub clock_offset_ms: RwSignal<i64>,
+    pub has_clock_offset: RwSignal<bool>,
     pub rtt_samples: StoredValue<Vec<(i64, i64)>, LocalStorage>,
     pub last_revision: RwSignal<u64>,
     pub drift_secs: RwSignal<Option<f64>>,
@@ -50,6 +51,11 @@ pub struct RoomCtx {
     pub ws_gen: RwSignal<u64>,
     pub ws_reconnect_timer: StoredValue<Option<TimeoutHandle>, LocalStorage>,
     pub suppressing: RwSignal<bool>,
+    pub suppress_count: RwSignal<u32>,
+    pub media_ready: RwSignal<bool>,
+    pub pending_seek: RwSignal<Option<f64>>,
+    pub attach_gen: RwSignal<u64>,
+    pub autoplay_blocked: RwSignal<bool>,
 
     // Player UI state
     pub playing: RwSignal<bool>,
@@ -184,10 +190,17 @@ pub fn video_el() -> Option<web_sys::HtmlVideoElement> {
 }
 
 pub fn with_suppress(ctx: RoomCtx, f: impl FnOnce()) {
+    ctx.suppress_count.update(|c| *c = c.saturating_add(1));
     ctx.suppressing.set(true);
     f();
     set_timeout(
-        move || ctx.suppressing.set(false),
-        std::time::Duration::from_millis(250),
+        move || {
+            let next = ctx.suppress_count.get_untracked().saturating_sub(1);
+            ctx.suppress_count.set(next);
+            if next == 0 {
+                ctx.suppressing.set(false);
+            }
+        },
+        std::time::Duration::from_millis(400),
     );
 }

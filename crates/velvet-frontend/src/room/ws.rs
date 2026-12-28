@@ -13,21 +13,47 @@ use crate::storage::{get_str, get_token, now_ms, sse_url_for_room, ws_url_for_ro
 
 use super::state::{engine_hint_str, now_hhmm, video_el, with_suppress, ChatEntry, RoomCtx};
 
-pub fn apply_state_to_video(ctx: RoomCtx, st: &PlaybackState) {
-    let last_rev = ctx.last_revision.get_untracked();
-    if st.revision < last_rev {
-        return;
+fn attempt_play(ctx: RoomCtx, v: &web_sys::HtmlVideoElement) {
+    match v.play() {
+        Ok(promise) => {
+            let ok_cb = Closure::<dyn FnMut(wasm_bindgen::JsValue)>::new(move |_| {
+                ctx.autoplay_blocked.set(false);
+                ctx.playing.set(true);
+            });
+            let err_cb = Closure::<dyn FnMut(wasm_bindgen::JsValue)>::new(move |_| {
+                ctx.autoplay_blocked.set(true);
+                ctx.playing.set(false);
+            });
+            let _ = promise.then2(
+                ok_cb.as_ref().unchecked_ref(),
+                err_cb.as_ref().unchecked_ref(),
+            );
+            ok_cb.forget();
+            err_cb.forget();
+        }
+        Err(_) => {
+            ctx.autoplay_blocked.set(true);
+            ctx.playing.set(false);
+        }
     }
-    ctx.last_revision.set(st.revision);
+}
 
+pub fn reconcile_playback(ctx: RoomCtx) {
     let Some(v) = video_el() else {
         return;
     };
+    let st = ctx.playback_state.get_untracked();
+    if st.media.is_none() || v.ready_state() < 1 {
+        return;
+    }
+
     let server_now = now_ms() + ctx.clock_offset_ms.get_untracked();
-    let expected = st.projected_position(server_now);
+    let expected = ctx
+        .pending_seek
+        .get_untracked()
+        .unwrap_or_else(|| st.projected_position(server_now));
     let drift = v.current_time() - expected;
     ctx.drift_secs.set(Some(drift));
-    ctx.playback_state.set(st.clone());
 
     let threshold = ctx
         .room
@@ -35,8 +61,10 @@ pub fn apply_state_to_video(ctx: RoomCtx, st: &PlaybackState) {
         .map(|r| r.settings.sync_drift_threshold_secs)
         .unwrap_or(1.5);
 
+    let had_pending_seek = ctx.pending_seek.get_untracked().is_some();
+
     with_suppress(ctx, || {
-        if st.playing && drift.abs() > 0.35 && drift.abs() <= threshold {
+        if st.playing && drift.abs() > 0.35 && drift.abs() <= threshold && !had_pending_seek {
             // Smooth rate nudging (±3%) to eliminate micro-drift without hard seek stutter
             let nudge = if drift > 0.0 { 0.97 } else { 1.03 };
             let target_rate = (st.playback_rate * nudge).clamp(0.25, 4.0);
@@ -47,21 +75,52 @@ pub fn apply_state_to_video(ctx: RoomCtx, st: &PlaybackState) {
             v.set_playback_rate(st.playback_rate);
             ctx.rate.set(st.playback_rate);
         }
-        if drift.abs() > threshold && expected.is_finite() {
+        if (had_pending_seek || drift.abs() > threshold) && expected.is_finite() && expected >= 0.0 {
             v.set_current_time(expected);
             ctx.current_time.set(expected);
+            ctx.pending_seek.set(None);
         }
         if st.playing && v.paused() {
-            let _ = v.play();
-            ctx.playing.set(true);
+            attempt_play(ctx, &v);
         } else if !st.playing && !v.paused() {
             let _ = v.pause();
             ctx.playing.set(false);
+            ctx.autoplay_blocked.set(false);
+        } else if !st.playing {
+            ctx.autoplay_blocked.set(false);
         }
     });
 }
 
+pub fn apply_state_to_video(ctx: RoomCtx, st: &PlaybackState) {
+    let last_rev = ctx.last_revision.get_untracked();
+    if st.revision < last_rev {
+        return;
+    }
+    ctx.last_revision.set(st.revision);
+    ctx.playback_state.set(st.clone());
+
+    let Some(v) = video_el() else {
+        return;
+    };
+    let server_now = now_ms() + ctx.clock_offset_ms.get_untracked();
+    let expected = st.projected_position(server_now);
+    if v.ready_state() < 1 {
+        if expected.is_finite() && expected > 0.0 {
+            ctx.pending_seek.set(Some(expected));
+        }
+        return;
+    }
+    reconcile_playback(ctx);
+}
+
 pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>, keep_pos: Option<f64>) {
+    let my_gen = ctx.attach_gen.get_untracked().wrapping_add(1);
+    ctx.attach_gen.set(my_gen);
+    ctx.media_ready.set(false);
+    ctx.autoplay_blocked.set(false);
+    ctx.pending_seek.set(keep_pos.filter(|p| p.is_finite() && *p > 0.0));
+
     let Some(m) = media else {
         ctx.current_media.set(None);
         ctx.qualities.set(Vec::new());
@@ -69,6 +128,7 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
         ctx.sponsor_segments.set(Vec::new());
         ctx.skipped_uuids.update_value(|v| v.clear());
         ctx.res_label.set(String::new());
+        ctx.pending_seek.set(None);
         bridge_detach();
         return;
     };
@@ -98,6 +158,9 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
         };
         match api::resolve_media(&req).await {
             Ok(resp) => {
+                if ctx.attach_gen.get_untracked() != my_gen {
+                    return;
+                }
                 let r = resp.resolved;
                 let stream_url = match r.url.as_deref() {
                     // Server-proxied MPD/segment URLs (e.g. Bilibili DASH `/api/media/mpd/{token}`)
@@ -133,14 +196,26 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
 
                 let subs_json = serde_json::to_string(&r.subtitles).unwrap_or_else(|_| "[]".to_string());
                 bridge_attach(&stream_url, hint, &subs_json).await;
+                if ctx.attach_gen.get_untracked() != my_gen {
+                    return;
+                }
 
-                if let Some(pos) = keep_pos
-                    && let Some(v) = video_el()
+                if let Some(v) = video_el()
+                    && v.ready_state() >= 1
                 {
-                    v.set_current_time(pos);
+                    ctx.media_ready.set(true);
+                    reconcile_playback(ctx);
                 }
             }
-            Err(e) => ctx.toast.run((e, true)),
+            Err(e) => {
+                if ctx.attach_gen.get_untracked() == my_gen {
+                    ctx.toast.run((e, true));
+                }
+            }
+        }
+
+        if ctx.attach_gen.get_untracked() != my_gen {
+            return;
         }
 
         // Load room + provider danmaku
@@ -151,13 +226,16 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
         if let Ok(ext) = api::fetch_media_danmaku(effective_pid, m.provider_kind, &m.source).await {
             all_dm.extend(ext.items);
         }
-        if let Ok(json) = serde_json::to_string(&all_dm) {
+        if ctx.attach_gen.get_untracked() == my_gen
+            && let Ok(json) = serde_json::to_string(&all_dm)
+        {
             bridge_danmaku_load(&json);
         }
 
         // Load BSB SponsorBlock skip segments (https://bsb.prts.cc) for Bilibili videos
         if m.provider_kind == velvet_common::models::ProviderKind::Bilibili
             && let Ok(segs) = api::fetch_bili_sponsor(&m.source).await
+            && ctx.attach_gen.get_untracked() == my_gen
         {
             ctx.sponsor_segments.set(segs);
         }
@@ -380,6 +458,7 @@ pub(super) fn handle_server_msg(ctx: RoomCtx, msg: WsServerMsg) {
                 samples.push((rtt, sample_offset));
                 if let Some(&(_, best_offset)) = samples.iter().min_by_key(|(r, _)| *r) {
                     ctx.clock_offset_ms.set(best_offset);
+                    ctx.has_clock_offset.set(true);
                 }
             });
         }
@@ -392,18 +471,35 @@ pub(super) fn handle_server_msg(ctx: RoomCtx, msg: WsServerMsg) {
         } => {
             ctx.my_session_id.set(Some(session_id));
             ctx.members.set(members);
-            ctx.clock_offset_ms.set(server_time_ms - now_ms());
-            if let Some(m) = state.media.clone() {
-                load_media(ctx, Some(m), Some(state.position_secs));
+            if !ctx.has_clock_offset.get_untracked() {
+                ctx.clock_offset_ms.set(server_time_ms - now_ms());
             }
-            apply_state_to_video(ctx, &state);
+            ctx.last_revision.set(state.revision);
+            ctx.playback_state.set(state.clone());
+            let server_now = now_ms() + ctx.clock_offset_ms.get_untracked();
+            let target_pos = state.projected_position(server_now);
+            if let Some(m) = state.media.clone() {
+                load_media(ctx, Some(m), Some(target_pos));
+            }
         }
         WsServerMsg::StateSync {
             state,
             server_time_ms,
             ..
         } => {
-            ctx.clock_offset_ms.set(server_time_ms - now_ms());
+            if !ctx.has_clock_offset.get_untracked() {
+                ctx.clock_offset_ms.set(server_time_ms - now_ms());
+            }
+            let cur_id = ctx.current_media.get_untracked().map(|m| m.id);
+            let next_id = state.media.as_ref().map(|m| m.id);
+            if cur_id != next_id {
+                let server_now = now_ms() + ctx.clock_offset_ms.get_untracked();
+                let target_pos = state.projected_position(server_now);
+                ctx.playback_state.set(state.clone());
+                ctx.last_revision.set(state.revision);
+                load_media(ctx, state.media.clone(), Some(target_pos));
+                return;
+            }
             apply_state_to_video(ctx, &state);
         }
         WsServerMsg::MemberJoined { member } => {

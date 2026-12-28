@@ -24,7 +24,7 @@ use crate::auth_mw::AuthUser;
 use crate::state::{ApiError, ApiResult, AppState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct PersistedPlayback {
+pub(crate) struct PersistedPlayback {
     media_id: Option<Uuid>,
     position_secs: f64,
     playback_rate: f64,
@@ -35,9 +35,27 @@ fn playback_meta_key(room_id: Uuid) -> String {
     format!("room_playback:{room_id}")
 }
 
-async fn load_persisted_playback(state: &AppState, room_id: Uuid) -> Option<PersistedPlayback> {
+pub(crate) async fn load_persisted_playback(state: &AppState, room_id: Uuid) -> Option<PersistedPlayback> {
     let raw = state.storage.get_meta(&playback_meta_key(room_id)).await.ok()??;
     serde_json::from_str::<PersistedPlayback>(&raw).ok()
+}
+
+pub(crate) fn persisted_playback_pos(saved: &PersistedPlayback, media_id: Uuid) -> (f64, f64) {
+    if saved.media_id == Some(media_id) {
+        let pos = if saved.position_secs.is_finite() && saved.position_secs > 0.0 {
+            saved.position_secs
+        } else {
+            0.0
+        };
+        let rate = if saved.playback_rate.is_finite() {
+            saved.playback_rate.clamp(0.1, 16.0)
+        } else {
+            1.0
+        };
+        (pos, rate)
+    } else {
+        (0.0, 1.0)
+    }
 }
 
 async fn persist_playback_snapshot(state: &AppState, room_id: Uuid, channel: &RoomChannel) {
@@ -191,9 +209,17 @@ pub async fn sse_room_events(
             room_id,
             session_id,
         };
+        let mut persist_tick = tokio::time::interval(Duration::from_secs(10));
+        persist_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        persist_tick.tick().await;
         loop {
             tokio::select! {
                 _ = tx.closed() => break,
+                _ = persist_tick.tick() => {
+                    if channel.snapshot_state().playing {
+                        persist_playback_snapshot(&state, room_id, &channel).await;
+                    }
+                }
                 broadcast = rx.recv() => {
                     match broadcast {
                         Ok(server_msg) => {
@@ -315,9 +341,17 @@ async fn drive_room_ws(
     }
 
     let (mut ws_tx, mut ws_rx) = socket.split();
+    let mut persist_tick = tokio::time::interval(Duration::from_secs(10));
+    persist_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    persist_tick.tick().await;
 
     loop {
         tokio::select! {
+            _ = persist_tick.tick() => {
+                if channel.snapshot_state().playing {
+                    persist_playback_snapshot(&state, room_id, &channel).await;
+                }
+            }
             inbound = ws_rx.next() => {
                 match inbound {
                     Some(Ok(Message::Text(text))) => {

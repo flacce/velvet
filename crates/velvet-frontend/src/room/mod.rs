@@ -25,7 +25,7 @@ use crate::storage::{format_time, get_str, now_ms, SKIP_SPONSOR_KEY, THEATER_KEY
 use self::player::{ComposerBar, PlayerDock};
 use self::sidebar::{AddMediaModal, Sidebar};
 use self::state::{video_el, ChatEntry, RoomCtx};
-use self::ws::{clear_reconnect_timer, close_transports, connect_ws, load_media};
+use self::ws::{clear_reconnect_timer, close_transports, connect_ws, load_media, reconcile_playback};
 
 #[component]
 pub fn RoomView(
@@ -53,6 +53,7 @@ pub fn RoomView(
         ws_label: RwSignal::new(lang.get_untracked().pick("连接中…", "Connecting…").to_string()),
         rtt_ms: RwSignal::new(None),
         clock_offset_ms: RwSignal::new(0),
+        has_clock_offset: RwSignal::new(false),
         rtt_samples: StoredValue::new_local(Vec::new()),
         last_revision: RwSignal::new(0),
         drift_secs: RwSignal::new(None),
@@ -65,6 +66,11 @@ pub fn RoomView(
         ws_gen: RwSignal::new(0),
         ws_reconnect_timer: StoredValue::new_local(None),
         suppressing: RwSignal::new(false),
+        suppress_count: RwSignal::new(0),
+        media_ready: RwSignal::new(false),
+        pending_seek: RwSignal::new(None),
+        attach_gen: RwSignal::new(0),
+        autoplay_blocked: RwSignal::new(false),
         playing: RwSignal::new(false),
         current_time: RwSignal::new(0.0),
         duration: RwSignal::new(0.0),
@@ -141,6 +147,19 @@ pub fn RoomView(
         std::time::Duration::from_secs(5),
     );
 
+    // Periodic drift reconciliation so clients stay aligned after buffering/jitter
+    let sync_handle = set_interval_with_handle(
+        move || {
+            if ctx.ws_connected.get_untracked()
+                && ctx.media_ready.get_untracked()
+                && !ctx.suppressing.get_untracked()
+            {
+                reconcile_playback(ctx);
+            }
+        },
+        std::time::Duration::from_secs(2),
+    );
+
     // Keyboard shortcuts
     let key_cb = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |ev: web_sys::KeyboardEvent| {
         if let Some(target) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) {
@@ -186,6 +205,9 @@ pub fn RoomView(
         if let Ok(h) = ping_handle {
             h.clear();
         }
+        if let Ok(h) = sync_handle {
+            h.clear();
+        }
         key_cb_store.update_value(|opt| {
             if let Some(cb) = opt.take()
                 && let Some(w) = web_sys::window()
@@ -210,6 +232,7 @@ pub fn RoomView(
 
     let on_play = move |_| {
         ctx.playing.set(true);
+        ctx.autoplay_blocked.set(false);
         if !ctx.suppressing.get_untracked()
             && let Some(v) = video_el()
         {
@@ -222,6 +245,32 @@ pub fn RoomView(
             && let Some(v) = video_el()
         {
             ctx.send_ws(&WsClientMsg::Pause { position_secs: Some(v.current_time()) });
+        }
+    };
+    let on_loadedmetadata = move |_| {
+        ctx.media_ready.set(true);
+        reconcile_playback(ctx);
+    };
+    let on_canplay = move |_| {
+        ctx.media_ready.set(true);
+        if ctx.pending_seek.get_untracked().is_some() {
+            reconcile_playback(ctx);
+        }
+    };
+    let on_error = move |_| {
+        if let Some(v) = video_el() {
+            let detail = v
+                .error()
+                .map(|e| {
+                    let msg = e.message();
+                    if msg.is_empty() {
+                        format!("播放器加载失败 (code {})", e.code())
+                    } else {
+                        format!("播放器加载失败 (code {}): {msg}", e.code())
+                    }
+                })
+                .unwrap_or_else(|| "播放器加载失败，请尝试切换清晰度或 CDN 线路".to_string());
+            ctx.toast.run((detail, true));
         }
     };
     let on_timeupdate = move |_| {
@@ -334,10 +383,22 @@ pub fn RoomView(
             <div class="watch-main">
                 <div class="stage" id="r-stage" tabindex="0">
                     <video id="r-video" playsinline crossorigin="anonymous"
-                           on:play=on_play on:pause=on_pause on:timeupdate=on_timeupdate></video>
+                           on:play=on_play on:pause=on_pause on:timeupdate=on_timeupdate
+                           on:loadedmetadata=on_loadedmetadata on:canplay=on_canplay
+                           on:error=on_error></video>
                     <canvas id="r-dm-canvas"></canvas>
                     <Show when=move || ctx.hud_text.get().is_some()>
                         <div class="stage-hud">{move || ctx.hud_text.get().unwrap_or_default()}</div>
+                    </Show>
+                    <Show when=move || ctx.autoplay_blocked.get() && ctx.current_media.get().is_some()>
+                        <div class="resume-pill">
+                            <button type="button" class="resume-jump" on:click=move |_| {
+                                ctx.autoplay_blocked.set(false);
+                                reconcile_playback(ctx);
+                            }>
+                                {move || lang.get().pick("浏览器拦截了自动播放，点击同步播放", "Autoplay blocked — click to sync")}
+                            </button>
+                        </div>
                     </Show>
                     {
                         let active_resume = move || {

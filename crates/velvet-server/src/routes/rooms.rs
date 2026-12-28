@@ -54,9 +54,18 @@ pub async fn get_room(
         let current_media = room
             .current_media_id
             .and_then(|mid| playlist.iter().find(|it| it.id == mid).map(|it| it.media.clone()));
+        let (position_secs, playback_rate) = match current_media.as_ref() {
+            Some(m) => match super::ws::load_persisted_playback(&state, room.id).await {
+                Some(saved) => super::ws::persisted_playback_pos(&saved, m.id),
+                None => (0.0, 1.0),
+            },
+            None => (0.0, 1.0),
+        };
         (
             PlaybackState {
                 media: current_media,
+                position_secs,
+                playback_rate,
                 ..PlaybackState::default()
             },
             Vec::new(),
@@ -118,7 +127,25 @@ pub async fn join_room(
     let (playback_state, members) = if let Some(ch) = state.hub.get(&room.id.to_string()) {
         (ch.snapshot_state(), ch.members())
     } else {
-        (PlaybackState::default(), Vec::new())
+        let current_media = room
+            .current_media_id
+            .and_then(|mid| playlist.iter().find(|it| it.id == mid).map(|it| it.media.clone()));
+        let (position_secs, playback_rate) = match current_media.as_ref() {
+            Some(m) => match super::ws::load_persisted_playback(&state, room.id).await {
+                Some(saved) => super::ws::persisted_playback_pos(&saved, m.id),
+                None => (0.0, 1.0),
+            },
+            None => (0.0, 1.0),
+        };
+        (
+            PlaybackState {
+                media: current_media,
+                position_secs,
+                playback_rate,
+                ..PlaybackState::default()
+            },
+            Vec::new(),
+        )
     };
     Ok(Json(RoomDetailResponse {
         room,

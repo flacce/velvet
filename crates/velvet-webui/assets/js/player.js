@@ -44,6 +44,7 @@ export class MediaPlayer {
   #mpegts = null;
   #dash = null;
   #engine = 'native';
+  #attachGen = 0;
 
   constructor(videoEl) {
     this.#video = videoEl;
@@ -54,7 +55,8 @@ export class MediaPlayer {
   }
 
   async attach(url, engineHint, subtitles = []) {
-    this.detach();
+    const gen = ++this.#attachGen;
+    this.detach(true);
     this.#engine = engineHint || 'native';
     this.#applySubtitles(subtitles);
 
@@ -64,6 +66,7 @@ export class MediaPlayer {
         return;
       }
       await loadVendor('/vendor/hls-1.7.4.min.js');
+      if (gen !== this.#attachGen) return;
       if (window.Hls?.isSupported()) {
         this.#hls = new window.Hls({ enableWorker: true });
         this.#hls.loadSource(url);
@@ -74,6 +77,7 @@ export class MediaPlayer {
 
     if (this.#engine === 'mpegts_js') {
       await loadVendor('/vendor/mpegts-1.8.2.js');
+      if (gen !== this.#attachGen) return;
       if (window.mpegts?.isSupported()) {
         const type = url.toLowerCase().includes('.flv') ? 'flv' : 'mpegts';
         this.#mpegts = window.mpegts.createPlayer({ type, url, isLive: false });
@@ -85,6 +89,7 @@ export class MediaPlayer {
 
     if (this.#engine === 'dash_js') {
       await loadVendor('/vendor/dash-5.3.0.min.js');
+      if (gen !== this.#attachGen) return;
       if (window.dashjs) {
         this.#dash = window.dashjs.MediaPlayer().create();
         this.#dash.updateSettings({
@@ -118,7 +123,8 @@ export class MediaPlayer {
     }
   }
 
-  detach() {
+  detach(internal = false) {
+    if (!internal) this.#attachGen++;
     if (this.#hls) { this.#hls.destroy(); this.#hls = null; }
     if (this.#mpegts) { this.#mpegts.destroy(); this.#mpegts = null; }
     if (this.#dash) { this.#dash.reset(); this.#dash = null; }
