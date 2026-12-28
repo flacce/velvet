@@ -43,7 +43,14 @@ pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
                 </button>
                 <button type="button" class:active=move || ctx.active_tab.get() == "members"
                         on:click=move |_| ctx.active_tab.set("members")>
-                    {move || format!("{} ({})", lang.get().pick("成员", "Members"), ctx.members.get().len())}
+                    {move || {
+                        let count = ctx.members.get().len();
+                        let label = lang.get().pick("成员", "Members");
+                        view! {
+                            <span class="dot sm" class:on=count > 0 class:off=count == 0 style="margin-right:4px"></span>
+                            {format!("{label} ({count})")}
+                        }
+                    }}
                 </button>
             </div>
 
@@ -129,11 +136,18 @@ pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
                             let is_me = move || ctx.my_session_id.get() == Some(sid);
                             view! {
                                 <li>
-                                    <span class="avatar">{initial}</span>
+                                    <span class="avatar-wrap">
+                                        <span class="avatar">{initial}</span>
+                                        <span class="avatar-status" title=move || lang.get().pick("在线", "Online")></span>
+                                    </span>
                                     <span class="grow">
                                         {m.is_host.then(|| view! { <span class="crown">{icon("crown", true)}</span> })}
                                         {format!(" {uname}")}
                                         {move || is_me().then(|| view! { <small class="hint">{lang.get().pick("（我）", " (You)")}</small> })}
+                                    </span>
+                                    <span class="badge ok">
+                                        <span class="dot sm on"></span>
+                                        <span>{move || lang.get().pick("在线", "Online")}</span>
                                     </span>
                                     <Show when=move || ctx.is_host() && !is_me()>
                                         <button type="button" class="btn sm ghost" on:click=move |_| {

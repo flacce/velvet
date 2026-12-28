@@ -44,10 +44,21 @@
 .quality-select:hover, .quality-select:focus { border-color: rgba(45, 212, 191, 0.6); color: #fff; outline: none; }
 .quality-select option { background: #141722; color: #f3f4f6; }
 .icon-pill { border-radius: 999px; border: 1px solid var(--line); padding: 2px 8px; }
-.ws-pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+.ws-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line);
+  font-weight: 600; transition: color 0.2s var(--ease), border-color 0.2s var(--ease), background 0.2s var(--ease);
+}
+.ws-pill.online {
+  color: var(--ok); border-color: rgba(52, 211, 153, 0.48); background: rgba(52, 211, 153, 0.14);
+}
+.ws-pill.offline {
+  color: var(--rose); border-color: rgba(251, 113, 133, 0.5); background: rgba(251, 113, 133, 0.14);
+}
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; flex-shrink: 0; }
 .dot.on { background: var(--ok); box-shadow: 0 0 8px var(--ok-glow); animation: pulse 2s infinite; }
-.dot.off { background: var(--accent); box-shadow: 0 0 6px var(--accent-glow); }
+.dot.off { background: var(--rose); box-shadow: 0 0 8px rgba(251, 113, 133, 0.65); }
+.dot.sm { width: 6px; height: 6px; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 
 .watch { display: grid; grid-template-columns: minmax(0, 1fr) 356px; gap: 16px; align-items: start; transition: grid-template-columns 0.25s var(--ease); }
@@ -227,9 +238,14 @@
 .chat-meta { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 2px; font-size: 11px; }
 .chat-meta b { color: var(--accent2); font-size: 12px; }
 .chat-meta time { color: var(--muted); font-family: var(--font-mono); }
+.avatar-wrap { position: relative; display: inline-flex; flex-shrink: 0; }
 .avatar {
   width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0;
   font-size: 12px; font-weight: 700; color: #fff; background: linear-gradient(135deg, #4f46e5, #e11d48);
+}
+.avatar-status {
+  position: absolute; right: -1px; bottom: -1px; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--ok); border: 2px solid var(--panel-solid); box-shadow: 0 0 6px var(--ok-glow);
 }
 .crown { color: var(--gold); display: inline-flex; }
 .dm-mobile-btn { display: none; font-size: 12px; font-weight: 700; }

@@ -294,7 +294,7 @@ pub fn connect_ws(ctx: RoomCtx, lang: RwSignal<Lang>) {
         ctx.ws_reconnect_attempt.set(0);
         clear_reconnect_timer(ctx);
         ctx.ws_connected.set(true);
-        ctx.ws_label.set(lang.get_untracked().pick("已连接", "Live").to_string());
+        ctx.ws_label.set(lang.get_untracked().pick("在线 (WS)", "Online (WS)").to_string());
         ctx.send_ws(&WsClientMsg::Ping { client_time_ms: now_ms() });
         if is_reconnect {
             ctx.send_ws(&WsClientMsg::RequestState);
@@ -366,7 +366,7 @@ pub fn connect_sse(ctx: RoomCtx, lang: RwSignal<Lang>) {
         clear_reconnect_timer(ctx);
         ctx.ws_connected.set(true);
         ctx.ws_label
-            .set(lang.get_untracked().pick("已连接 (SSE)", "Live (SSE)").to_string());
+            .set(lang.get_untracked().pick("在线 (SSE)", "Online (SSE)").to_string());
     });
     es.set_onopen(Some(on_open.as_ref().unchecked_ref()));
     on_open.forget();
@@ -381,7 +381,7 @@ pub fn connect_sse(ctx: RoomCtx, lang: RwSignal<Lang>) {
             schedule_reconnect(ctx, lang);
         } else {
             ctx.ws_label
-                .set(lang.get_untracked().pick("重连中 (SSE)…", "Reconnecting (SSE)…").to_string());
+                .set(lang.get_untracked().pick("离线 · 重连中 (SSE)…", "Offline · Reconnecting…").to_string());
         }
     });
     es.set_onerror(Some(on_error.as_ref().unchecked_ref()));
@@ -427,7 +427,7 @@ fn schedule_reconnect(ctx: RoomCtx, lang: RwSignal<Lang>) {
     ctx.ws_reconnect_attempt.set(attempt.saturating_add(1));
     ctx.ws_label.set(format!(
         "{} ({delay_secs}s)",
-        lang.get_untracked().pick("重连中", "Reconnecting")
+        lang.get_untracked().pick("离线 · 重连中", "Offline · Reconnecting")
     ));
     if let Ok(handle) = set_timeout_with_handle(
         move || {

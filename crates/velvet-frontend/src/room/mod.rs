@@ -351,8 +351,12 @@ pub fn RoomView(
                 </button>
             </div>
             <div class="statusbar">
-                <span class="ws-pill">
-                    <span class="dot" class:ok=move || ctx.ws_connected.get()></span>
+                <span class="ws-pill"
+                      class:online=move || ctx.ws_connected.get()
+                      class:offline=move || !ctx.ws_connected.get()>
+                    <span class="dot"
+                          class:on=move || ctx.ws_connected.get()
+                          class:off=move || !ctx.ws_connected.get()></span>
                     <span>{move || ctx.ws_label.get()}</span>
                 </span>
                 <span class="badge">{move || match ctx.rtt_ms.get() {

@@ -195,7 +195,21 @@ pub fn LobbyView(
                                         <div class="room-now">{icon("play", true)}<span>{title}</span></div>
                                     })}
                                     <div class="room-meta">
-                                        <span class="badge ok">{move || format!("{} {}", member_count, lang.get().pick("人在线", "online"))}</span>
+                                        {if member_count > 0 {
+                                            view! {
+                                                <span class="badge ok">
+                                                    <span class="dot sm on"></span>
+                                                    <span>{move || format!("{} {}", member_count, lang.get().pick("人在线", "online"))}</span>
+                                                </span>
+                                            }.into_any()
+                                        } else {
+                                            view! {
+                                                <span class="badge off">
+                                                    <span class="dot sm off"></span>
+                                                    <span>{move || lang.get().pick("无人在线", "Offline")}</span>
+                                                </span>
+                                            }.into_any()
+                                        }}
                                         <Show when=move || has_pwd>
                                             <span class="badge warn">{icon("lock", true)}<span>{move || lang.get().pick("需要密码", "Password")}</span></span>
                                         </Show>
