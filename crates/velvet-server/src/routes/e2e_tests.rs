@@ -399,12 +399,14 @@ async fn e2e_sse_fallback_and_post_events() {
         .post(srv.url("/api/rooms"))
         .bearer_auth(&token)
         .json(&json!({
-            "title": "SSE Room",
+            "name": "SSE Room",
             "slug": "sse-room"
         }))
         .send()
         .await
         .expect("create room")
+        .error_for_status()
+        .expect("create room status")
         .json()
         .await
         .expect("room json");
