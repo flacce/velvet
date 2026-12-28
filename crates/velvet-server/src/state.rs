@@ -158,18 +158,35 @@ impl AppState {
         target: &str,
     ) -> AppResult<ProviderConfig> {
         if let Some(pid) = provider_id {
-            let cfg = self
-                .storage
-                .get_provider(pid)
-                .await?
-                .ok_or_else(|| AppError::NotFound(format!("片源 `{pid}` 不存在")))?;
-            if !cfg.enabled {
+            if let Some(cfg) = self.storage.get_provider(pid).await? {
+                if cfg.enabled {
+                    return Ok(cfg);
+                }
+                // If a disabled Bilibili account ID is cached in a client's localStorage,
+                // fall back gracefully to another enabled Bilibili account instead of failing.
+                if cfg.kind == ProviderKind::Bilibili
+                    && let Ok(all) = self.storage.list_providers().await
+                    && let Some(alt) = all.into_iter().find(|p| p.enabled && p.kind == ProviderKind::Bilibili)
+                {
+                    tracing::info!(
+                        disabled_id = %cfg.id,
+                        fallback_id = %alt.id,
+                        "falling back from disabled bilibili provider to enabled account"
+                    );
+                    return Ok(alt);
+                }
                 return Err(AppError::Forbidden(format!(
                     "片源「{}」已禁用",
                     cfg.name
                 )));
             }
-            return Ok(cfg);
+            if provider_kind == Some(ProviderKind::Bilibili)
+                && let Ok(all) = self.storage.list_providers().await
+                && let Some(alt) = all.into_iter().find(|p| p.enabled && p.kind == ProviderKind::Bilibili)
+            {
+                return Ok(alt);
+            }
+            return Err(AppError::NotFound(format!("片源 `{pid}` 不存在")));
         }
 
         let kind = provider_kind.ok_or_else(|| {

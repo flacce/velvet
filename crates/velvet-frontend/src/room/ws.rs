@@ -79,7 +79,9 @@ pub fn reconcile_playback(ctx: RoomCtx) {
             ctx.pending_seek.set(None);
         }
         if st.playing && v.paused() {
-            attempt_play(ctx, &v);
+            if !ctx.autoplay_blocked.get_untracked() {
+                attempt_play(ctx, &v);
+            }
         } else if !st.playing && !v.paused() {
             let _ = v.pause();
             ctx.playing.set(false);
