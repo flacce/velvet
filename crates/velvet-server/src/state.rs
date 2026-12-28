@@ -10,7 +10,8 @@ use axum::response::{IntoResponse, Response};
 use http::StatusCode;
 use moka::future::Cache;
 use velvet_common::{
-    AppError, AppResult, CreateProviderRequest, ProviderConfig, ProviderKind, ResolvedMedia, Room,
+    AppError, AppResult, CreateProviderRequest, OnlineSessionInfo, ProviderConfig, ProviderKind,
+    ResolvedMedia, Room,
 };
 use velvet_providers::ProviderRegistry;
 use velvet_realtime::RoomHub;
@@ -88,6 +89,7 @@ pub struct AppState {
     pub resolve_cache: Cache<String, ResolvedMedia>,
     pub segment_cache: Cache<String, CachedSegmentTarget>,
     pub mpd_cache: Cache<String, String>,
+    pub online_sessions: Arc<Mutex<HashMap<Uuid, OnlineSessionInfo>>>,
 }
 
 impl AppState {
@@ -130,7 +132,30 @@ impl AppState {
             resolve_cache,
             segment_cache,
             mpd_cache,
+            online_sessions: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    pub fn register_online_session(&self, info: OnlineSessionInfo) {
+        if let Ok(mut map) = self.online_sessions.lock() {
+            map.insert(info.session_id, info);
+        }
+    }
+
+    pub fn unregister_online_session(&self, session_id: Uuid) {
+        if let Ok(mut map) = self.online_sessions.lock() {
+            map.remove(&session_id);
+        }
+    }
+
+    pub fn list_online_sessions(&self) -> Vec<OnlineSessionInfo> {
+        let mut list: Vec<OnlineSessionInfo> = self
+            .online_sessions
+            .lock()
+            .map(|map| map.values().cloned().collect())
+            .unwrap_or_default();
+        list.sort_by(|a, b| b.connected_at.cmp(&a.connected_at));
+        list
     }
 
     pub fn registration_allowed(&self) -> bool {

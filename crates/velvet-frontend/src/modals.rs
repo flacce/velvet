@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use velvet_common::dto::{AdminCreateUserRequest, AdminUpdateUserRequest, CreateProviderRequest};
+use velvet_common::dto::{AdminCreateUserRequest, AdminUpdateUserRequest, CreateProviderRequest, OnlineSessionInfo};
 use velvet_common::models::{ProviderConfig, ProviderKind, PublicUser, UserRole};
 
 use crate::api;
@@ -217,6 +217,7 @@ pub fn UsersModal(
 ) -> impl IntoView {
     let lang = use_lang();
     let users = RwSignal::new(Vec::<PublicUser>::new());
+    let online_sessions = RwSignal::new(Vec::<OnlineSessionInfo>::new());
     let allow_reg = RwSignal::new(false);
     let u_name = RwSignal::new(String::new());
     let u_pwd = RwSignal::new(String::new());
@@ -227,6 +228,9 @@ pub fn UsersModal(
         spawn_local(async move {
             if let Ok(v) = api::list_users().await {
                 users.set(v);
+            }
+            if let Ok(o) = api::admin_list_online().await {
+                online_sessions.set(o.sessions);
             }
             if let Ok(s) = api::admin_get_settings().await {
                 allow_reg.set(s.allow_registration);
@@ -288,6 +292,41 @@ pub fn UsersModal(
                     <span class="track"></span>
                     <span>{move || lang.get().pick("允许公开注册", "Allow Public Registration")}</span>
                 </label>
+                <div class="row between" style="margin-bottom:6px">
+                    <b style="font-size:13px">
+                        {move || format!("{} ({})", lang.get().pick("当前在线用户", "Online Users"), online_sessions.get().len())}
+                    </b>
+                    <button class="btn sm ghost" type="button" on:click=move |_| refresh()>
+                        {icon("refresh", true)}
+                        <span>{move || lang.get().pick("刷新", "Refresh")}</span>
+                    </button>
+                </div>
+                <ul class="list" style="margin-bottom:14px;border:1px solid var(--line);border-radius:10px;padding:4px">
+                    <Show when=move || online_sessions.get().is_empty()>
+                        <li class="hint">{move || lang.get().pick("当前暂无在线用户", "No online sessions")}</li>
+                    </Show>
+                    <For
+                        each=move || online_sessions.get()
+                        key=|s| s.session_id
+                        children=move |s| {
+                            let uname = s.username.clone();
+                            let ip = s.ip.clone();
+                            let room_name = s.room_name.clone();
+                            let transport = s.transport.to_ascii_uppercase();
+                            view! {
+                                <li>
+                                    <span class="dot sm on"></span>
+                                    <b class="grow" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                                        {uname}
+                                    </b>
+                                    <span class="badge ok" style="font-family:var(--font-mono)">{ip}</span>
+                                    <span class="badge eng">{transport}</span>
+                                    <span class="hint" style="max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{room_name}</span>
+                                </li>
+                            }
+                        }
+                    />
+                </ul>
                 <ul class="list" style="margin-bottom:14px">
                     <For
                         each=move || users.get()

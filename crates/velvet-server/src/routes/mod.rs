@@ -87,6 +87,7 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/settings",
             get(auth::admin_get_settings).put(auth::admin_update_settings),
         )
+        .route("/admin/online", get(auth::admin_list_online))
         .route("/rooms", get(rooms::list_rooms).post(rooms::create_room))
         .route(
             "/rooms/{id}",
@@ -157,6 +158,7 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .nest("/api", api)
         .route("/ws/rooms/{id}", get(ws::ws_room_handler))
+        .route("/favicon.ico", get(|| async { http::StatusCode::NO_CONTENT }))
         .fallback(serve_webui_fallback)
         .layer(TraceLayer::new_for_http())
         .layer(build_cors_layer())

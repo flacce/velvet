@@ -78,6 +78,23 @@ pub struct AdminSettingsResponse {
     pub allow_registration: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OnlineSessionInfo {
+    pub session_id: Uuid,
+    pub user_id: Uuid,
+    pub username: String,
+    pub room_id: Uuid,
+    pub room_name: String,
+    pub ip: String,
+    pub transport: String,
+    pub connected_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OnlineUsersResponse {
+    pub sessions: Vec<OnlineSessionInfo>,
+}
+
 // ---------------------------------------------------------------------------
 // Room DTOs (/api/rooms/*)
 // ---------------------------------------------------------------------------

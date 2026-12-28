@@ -6,7 +6,7 @@ use velvet_common::dto::{
     AddPlaylistItemRequest, AdminCreateUserRequest, AdminSettingsRequest, AdminSettingsResponse,
     AdminUpdateUserRequest, AuthResponse, BrowseMediaResponse, ChangePasswordRequest,
     CreateProviderRequest, CreateRoomRequest, DanmakuListResponse, JoinRoomRequest, LoginRequest,
-    MeResponse, RegisterRequest, ResolveMediaRequest, ResolveMediaResponse, RoomDetailResponse,
+    MeResponse, OnlineUsersResponse, RegisterRequest, ResolveMediaRequest, ResolveMediaResponse, RoomDetailResponse,
     RoomSummary, UserListResponse,
 };
 use velvet_common::models::{PlaylistItem, ProviderConfig, ProviderKind, PublicUser};
@@ -233,6 +233,10 @@ pub async fn list_users() -> Result<Vec<PublicUser>, String> {
     req::<UserListResponse>(Method::GET, "/api/admin/users", None::<&()>)
         .await
         .map(|r| r.users)
+}
+
+pub async fn admin_list_online() -> Result<OnlineUsersResponse, String> {
+    req(Method::GET, "/api/admin/online", None::<&()>).await
 }
 
 pub async fn admin_create_user(payload: &AdminCreateUserRequest) -> Result<PublicUser, String> {

@@ -9,8 +9,8 @@ use http::request::Parts;
 use velvet_common::{
     APP_NAME, APP_VERSION, AdminCreateUserRequest, AdminSettingsRequest, AdminSettingsResponse,
     AdminUpdateUserRequest, AppError, AuthResponse, ChangePasswordRequest, HealthResponse,
-    LoginRequest, MeResponse, ProviderKind, PublicUser, RegisterRequest, ServerInfoResponse,
-    UserListResponse, UserRole,
+    LoginRequest, MeResponse, OnlineUsersResponse, ProviderKind, PublicUser, RegisterRequest,
+    ServerInfoResponse, UserListResponse, UserRole,
 };
 use velvet_storage::{hash_password, verify_password};
 use uuid::Uuid;
@@ -58,6 +58,13 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let eo_ip = parts
+            .headers
+            .get("eo-connecting-ip")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
         let forwarded = parts
             .headers
             .get("x-forwarded-for")
@@ -66,7 +73,8 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
             .map(str::trim)
             .filter(|s| !s.is_empty());
 
-        let ip = forwarded
+        let ip = eo_ip
+            .or(forwarded)
             .or_else(|| {
                 parts
                     .headers
@@ -228,6 +236,16 @@ pub async fn admin_list_users(
         .map(PublicUser::from)
         .collect();
     Ok(Json(UserListResponse { users }))
+}
+
+pub async fn admin_list_online(
+    State(state): State<AppState>,
+    AuthUser(claims): AuthUser,
+) -> ApiResult<Json<OnlineUsersResponse>> {
+    ensure_admin(claims.role)?;
+    Ok(Json(OnlineUsersResponse {
+        sessions: state.list_online_sessions(),
+    }))
 }
 
 pub async fn admin_create_user(

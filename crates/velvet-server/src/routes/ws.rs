@@ -17,10 +17,11 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tracing::{debug, trace, warn};
 use uuid::Uuid;
-use velvet_common::{AppError, DanmakuItem, WsClientMsg, WsServerMsg};
+use velvet_common::{AppError, DanmakuItem, OnlineSessionInfo, WsClientMsg, WsServerMsg};
 use velvet_realtime::{RoomChannel, now_unix_ms};
 
 use crate::auth_mw::AuthUser;
+use crate::routes::auth::ClientIp;
 use crate::state::{ApiError, ApiResult, AppState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,9 +93,10 @@ fn should_persist_client_msg(msg: &WsClientMsg) -> bool {
 async fn prepare_room_channel(
     state: &AppState,
     id_or_slug: &str,
-) -> Result<(Uuid, String, Arc<RoomChannel>), ApiError> {
+) -> Result<(Uuid, String, String, Arc<RoomChannel>), ApiError> {
     let room = state.resolve_room(id_or_slug).await?;
     let room_key = room.id.to_string();
+    let room_name = room.name.clone();
     let channel = state
         .hub
         .get_or_create(room_key.clone(), room.id, room.settings.clone());
@@ -112,7 +114,7 @@ async fn prepare_room_channel(
         channel.restore_playback_system(Some(item.media), pos, rate);
     }
 
-    Ok((room.id, room_key, channel))
+    Ok((room.id, room_key, room_name, channel))
 }
 
 #[derive(Debug, Deserialize)]
@@ -135,6 +137,7 @@ impl Drop for SseSessionGuard {
         let room_key = self.room_key.clone();
         let room_id = self.room_id;
         let session_id = self.session_id;
+        state.unregister_online_session(session_id);
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
                 persist_playback_snapshot(&state, room_id, &channel).await;
@@ -152,12 +155,24 @@ pub async fn ws_room_handler(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
     AuthUser(claims): AuthUser,
+    ClientIp(client_ip): ClientIp,
     Path(id_or_slug): Path<String>,
 ) -> Result<Response, ApiError> {
-    let (room_id, room_key, channel) = prepare_room_channel(&state, &id_or_slug).await?;
+    let (room_id, room_key, room_name, channel) = prepare_room_channel(&state, &id_or_slug).await?;
 
     Ok(ws.on_upgrade(move |socket| async move {
-        drive_room_ws(socket, state, channel, room_key, room_id, claims.sub, claims.username).await;
+        drive_room_ws(
+            socket,
+            state,
+            channel,
+            room_key,
+            room_id,
+            room_name,
+            claims.sub,
+            claims.username,
+            client_ip,
+        )
+        .await;
     }))
 }
 
@@ -165,11 +180,12 @@ pub async fn ws_room_handler(
 pub async fn sse_room_events(
     State(state): State<AppState>,
     AuthUser(claims): AuthUser,
+    ClientIp(client_ip): ClientIp,
     Path(id_or_slug): Path<String>,
 ) -> ApiResult<Response> {
-    let (room_id, room_key, channel) = prepare_room_channel(&state, &id_or_slug).await?;
+    let (room_id, room_key, room_name, channel) = prepare_room_channel(&state, &id_or_slug).await?;
 
-    let outcome = match channel.join(Some(claims.sub), claims.username) {
+    let outcome = match channel.join(Some(claims.sub), claims.username.clone()) {
         Ok(o) => o,
         Err(err_msg) => {
             state.hub.remove_if_empty(&room_key);
@@ -186,6 +202,16 @@ pub async fn sse_room_events(
     };
 
     let session_id = outcome.session_id;
+    state.register_online_session(OnlineSessionInfo {
+        session_id,
+        user_id: claims.sub,
+        username: claims.username,
+        room_id,
+        room_name,
+        ip: client_ip,
+        transport: "sse".to_string(),
+        connected_at: Utc::now(),
+    });
     let mut rx = outcome.rx;
     let (tx, event_rx) = tokio::sync::mpsc::unbounded_channel::<Result<Event, Infallible>>();
 
@@ -311,8 +337,10 @@ async fn drive_room_ws(
     channel: Arc<RoomChannel>,
     room_key: String,
     room_id: Uuid,
+    room_name: String,
     user_id: Uuid,
     username: String,
+    client_ip: String,
 ) {
     let outcome = match channel.join(Some(user_id), username.clone()) {
         Ok(o) => o,
@@ -326,14 +354,26 @@ async fn drive_room_ws(
 
     let session_id = outcome.session_id;
     let mut rx = outcome.rx;
+    state.register_online_session(OnlineSessionInfo {
+        session_id,
+        user_id,
+        username: username.clone(),
+        room_id,
+        room_name,
+        ip: client_ip,
+        transport: "ws".to_string(),
+        connected_at: Utc::now(),
+    });
 
     if send_ws_json(&mut socket, &outcome.welcome).await.is_err() {
+        state.unregister_online_session(session_id);
         channel.leave(session_id);
         state.hub.remove_if_empty(&room_key);
         return;
     }
     for msg in &outcome.recent_chat {
         if send_ws_json(&mut socket, msg).await.is_err() {
+            state.unregister_online_session(session_id);
             channel.leave(session_id);
             state.hub.remove_if_empty(&room_key);
             return;
@@ -362,6 +402,7 @@ async fn drive_room_ws(
                                 for reply in channel.handle_message(session_id, client_msg) {
                                     if send_sink_json(&mut ws_tx, &reply).await.is_err() {
                                         persist_playback_snapshot(&state, room_id, &channel).await;
+                                        state.unregister_online_session(session_id);
                                         channel.leave(session_id);
                                         state.hub.remove_if_empty(&room_key);
                                         return;
@@ -422,6 +463,7 @@ async fn drive_room_ws(
     }
 
     persist_playback_snapshot(&state, room_id, &channel).await;
+    state.unregister_online_session(session_id);
     channel.leave(session_id);
     state.hub.remove_if_empty(&room_key);
 }
