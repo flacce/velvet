@@ -21,7 +21,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::io::ReaderStream;
-use tracing::{debug, trace};
+use tracing::{debug, trace, warn};
 
 /// Default chunk size used when streaming files or remuxed pipes.
 pub const STREAM_CHUNK_SIZE: usize = 256 * 1024;
@@ -310,59 +310,242 @@ pub async fn serve_local_file_range_with_type(
     resp
 }
 
+/// Parses inclusive byte bounds `(start, end)` from an HTTP `Content-Range: bytes start-end/total` header.
+fn parse_content_range_bounds(headers: &HeaderMap) -> Option<(u64, u64)> {
+    let raw = headers.get(CONTENT_RANGE)?.to_str().ok()?.trim();
+    let rest = raw.strip_prefix("bytes ")?;
+    let range_part = rest.split('/').next()?.trim();
+    let (start_s, end_s) = range_part.split_once('-')?;
+    let start = start_s.trim().parse::<u64>().ok()?;
+    let end = end_s.trim().parse::<u64>().ok()?;
+    if end >= start {
+        Some((start, end))
+    } else {
+        None
+    }
+}
+
+/// Parses `Content-Length` header into a byte count.
+fn parse_content_length(headers: &HeaderMap) -> Option<u64> {
+    headers
+        .get(CONTENT_LENGTH)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()
+}
+
 /// Streams an upstream HTTP(S) media resource through the server, forwarding
 /// `Range` and provider-specific headers (e.g. `User-Agent`, `Referer`, `Cookie`).
 ///
 /// Preserves upstream `200`/`206` status codes and `Content-Range`,
 /// `Content-Length`, `Accept-Ranges`, `Content-Type`, `ETag`, `Last-Modified`,
-/// and `Cache-Control` headers.
+/// and `Cache-Control` headers. Automatically resumes mid-stream disconnects.
 pub async fn proxy_http_stream(
     client: &reqwest::Client,
     url: &str,
     forward_headers: &HeaderMap,
     req_headers: &HeaderMap,
 ) -> Response {
-    let mut req = client.get(url);
+    proxy_http_stream_with_fallback(client, &[url.to_string()], forward_headers, req_headers).await
+}
 
-    for (name, value) in forward_headers {
-        req = req.header(name, value);
+/// Variant of [`proxy_http_stream`] that cycles across fallback candidate URLs
+/// both for initial connection failures (`403`/`404`/`5xx`) and for mid-stream
+/// upstream disconnects (transparently resuming with `Range: bytes=next-end`
+/// so HTTP/1.1 clients do not hit `ERR_CONNECTION_RESET` and HTTP/2 clients do
+/// not hit `ERR_HTTP2_PROTOCOL_ERROR`).
+pub async fn proxy_http_stream_with_fallback(
+    client: &reqwest::Client,
+    urls: &[String],
+    forward_headers: &HeaderMap,
+    req_headers: &HeaderMap,
+) -> Response {
+    if urls.is_empty() {
+        return simple_response(StatusCode::BAD_GATEWAY, "no upstream segment candidates");
     }
-    for hdr in [RANGE, IF_RANGE] {
-        if let Some(val) = req_headers.get(&hdr) {
-            req = req.header(hdr, val);
+
+    let mut chosen: Option<(reqwest::Response, usize, StatusCode, HeaderMap)> = None;
+    let mut last_error_resp: Option<Response> = None;
+
+    for (idx, url) in urls.iter().enumerate() {
+        let mut req = client.get(url);
+        for (name, value) in forward_headers {
+            req = req.header(name, value);
+        }
+        for hdr in [RANGE, IF_RANGE] {
+            if let Some(val) = req_headers.get(&hdr) {
+                req = req.header(hdr, val);
+            }
+        }
+
+        let upstream = match req.send().await {
+            Ok(r) => r,
+            Err(err) => {
+                warn!(url = %url, error = %err, "upstream media proxy request failed");
+                last_error_resp = Some(simple_response(
+                    StatusCode::BAD_GATEWAY,
+                    "upstream request failed",
+                ));
+                continue;
+            }
+        };
+
+        let status =
+            StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        if status.is_success() || status == StatusCode::PARTIAL_CONTENT {
+            let hdrs = upstream.headers().clone();
+            chosen = Some((upstream, idx, status, hdrs));
+            break;
+        }
+
+        let retryable = matches!(
+            status,
+            StatusCode::FORBIDDEN
+                | StatusCode::NOT_FOUND
+                | StatusCode::BAD_GATEWAY
+                | StatusCode::SERVICE_UNAVAILABLE
+                | StatusCode::GATEWAY_TIMEOUT
+        );
+        let hdrs = upstream.headers().clone();
+        let mut r = Response::new(Body::empty());
+        *r.status_mut() = status;
+        if let Some(ct) = hdrs.get(CONTENT_TYPE) {
+            r.headers_mut().insert(CONTENT_TYPE, ct.clone());
+        }
+        last_error_resp = Some(r);
+        if !retryable {
+            break;
         }
     }
 
-    let upstream = match req.send().await {
-        Ok(r) => r,
-        Err(err) => {
-            debug!(url = %url, error = %err, "upstream media proxy request failed");
-            return simple_response(StatusCode::BAD_GATEWAY, "upstream request failed");
-        }
+    let Some((upstream, initial_idx, status, upstream_headers)) = chosen else {
+        return last_error_resp
+            .unwrap_or_else(|| simple_response(StatusCode::BAD_GATEWAY, "upstream request failed"));
     };
 
-    let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-    let upstream_headers = upstream.headers().clone();
-    let mut stream = upstream.bytes_stream();
-    let url_log = url.to_string();
+    let range_bounds = parse_content_range_bounds(&upstream_headers).or_else(|| {
+        if status == StatusCode::OK {
+            parse_content_length(&upstream_headers).and_then(|len| {
+                if len > 0 {
+                    Some((0, len - 1))
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        }
+    });
+    let expected_len = parse_content_length(&upstream_headers)
+        .or_else(|| range_bounds.map(|(s, e)| e.saturating_sub(s).saturating_add(1)));
+
+    let client_clone = client.clone();
+    let urls_owned: Vec<String> = urls.to_vec();
+    let fwd_owned = forward_headers.clone();
 
     let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(8);
     tokio::spawn(async move {
-        while let Some(chunk) = stream.next().await {
-            match chunk {
-                Ok(bytes) => {
-                    if tx.send(Ok(bytes)).await.is_err() {
-                        trace!(url = %url_log, "client disconnected during upstream range proxy");
+        let mut current_stream = upstream.bytes_stream();
+        let mut current_idx = initial_idx;
+        let mut bytes_sent: u64 = 0;
+        let mut resume_attempts: usize = 0;
+        const MAX_RESUMES: usize = 3;
+
+        'outer: loop {
+            let mut stream_err: Option<String> = None;
+            while let Some(chunk) = current_stream.next().await {
+                match chunk {
+                    Ok(bytes) => {
+                        let n = bytes.len() as u64;
+                        if tx.send(Ok(bytes)).await.is_err() {
+                            trace!(
+                                url = %urls_owned[current_idx],
+                                bytes_sent,
+                                "client disconnected during upstream range proxy"
+                            );
+                            break 'outer;
+                        }
+                        bytes_sent = bytes_sent.saturating_add(n);
+                    }
+                    Err(err) => {
+                        stream_err = Some(err.to_string());
                         break;
                     }
                 }
-                Err(err) => {
-                    let io_err = std::io::Error::new(std::io::ErrorKind::BrokenPipe, err.to_string());
-                    debug!(url = %url_log, error = %err, "upstream stream ended early or client reset");
-                    let _ = tx.send(Err(io_err)).await;
-                    break;
+            }
+
+            let incomplete = expected_len.is_some_and(|exp| bytes_sent < exp);
+            if stream_err.is_none() && !incomplete {
+                break 'outer;
+            }
+
+            if let Some((start, end)) = range_bounds
+                && resume_attempts < MAX_RESUMES
+                && incomplete
+            {
+                let next_start = start.saturating_add(bytes_sent);
+                if next_start <= end {
+                    resume_attempts += 1;
+                    let next_idx = (current_idx + 1) % urls_owned.len();
+                    let next_url = &urls_owned[next_idx];
+                    let resume_range = format!("bytes={next_start}-{end}");
+                    warn!(
+                        url = %urls_owned[current_idx],
+                        next_url = %next_url,
+                        bytes_sent,
+                        expected_len = expected_len.unwrap_or(0),
+                        attempt = resume_attempts,
+                        error = %stream_err.as_deref().unwrap_or("premature EOF"),
+                        "upstream stream interrupted; resuming range on fallback CDN"
+                    );
+                    let mut req = client_clone
+                        .get(next_url)
+                        .header(RANGE, resume_range);
+                    for (name, value) in &fwd_owned {
+                        req = req.header(name, value);
+                    }
+                    match req.send().await {
+                        Ok(resp) if resp.status() == StatusCode::PARTIAL_CONTENT => {
+                            current_idx = next_idx;
+                            current_stream = resp.bytes_stream();
+                            continue 'outer;
+                        }
+                        Ok(resp) => {
+                            warn!(
+                                next_url = %next_url,
+                                status = %resp.status(),
+                                "range resume rejected by fallback CDN"
+                            );
+                        }
+                        Err(err) => {
+                            warn!(
+                                next_url = %next_url,
+                                error = %err,
+                                "range resume request failed"
+                            );
+                        }
+                    }
                 }
             }
+
+            let msg = stream_err.unwrap_or_else(|| {
+                format!(
+                    "upstream stream ended early ({bytes_sent}/{} bytes)",
+                    expected_len.unwrap_or(0)
+                )
+            });
+            warn!(
+                url = %urls_owned[current_idx],
+                bytes_sent,
+                expected_len = expected_len.unwrap_or(0),
+                error = %msg,
+                "upstream stream aborted"
+            );
+            let io_err = std::io::Error::new(std::io::ErrorKind::BrokenPipe, msg);
+            let _ = tx.send(Err(io_err)).await;
+            break 'outer;
         }
     });
 

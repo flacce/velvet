@@ -99,6 +99,9 @@ impl AppState {
         let http_client = reqwest::Client::builder()
             .user_agent(concat!("velvet/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::limited(5))
+            .connect_timeout(Duration::from_secs(8))
+            .pool_idle_timeout(Duration::from_secs(30))
+            .tcp_keepalive(Duration::from_secs(30))
             .build()
             .unwrap_or_default();
 

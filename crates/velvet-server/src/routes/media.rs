@@ -19,7 +19,9 @@ use velvet_providers::{
     BiliResolveOutput, LocalProvider, RemuxOptions, build_dash_mpd, convert_srt_to_vtt,
     extract_subtitle_vtt, spawn_remux,
 };
-use velvet_realtime::{proxy_http_stream, serve_local_file_range_with_type};
+use velvet_realtime::{
+    proxy_http_stream, proxy_http_stream_with_fallback, serve_local_file_range_with_type,
+};
 use uuid::Uuid;
 
 use crate::auth_mw::AuthUser;
@@ -280,31 +282,13 @@ pub async fn segment_media(
         .await
         .ok_or_else(|| AppError::NotFound("分片令牌已过期或不存在，请重新解析影片".into()))?;
     let fwd_headers = to_header_map(&target.headers);
-    let mut last_resp: Option<Response> = None;
-    for url in &target.urls {
-        let resp = proxy_http_stream(&state.http_client, url, &fwd_headers, &req_headers).await;
-        let status = resp.status();
-        if status.is_success() || status == StatusCode::PARTIAL_CONTENT {
-            return Ok(resp);
-        }
-        let retryable = matches!(
-            status,
-            StatusCode::FORBIDDEN
-                | StatusCode::NOT_FOUND
-                | StatusCode::BAD_GATEWAY
-                | StatusCode::SERVICE_UNAVAILABLE
-                | StatusCode::GATEWAY_TIMEOUT
-        );
-        last_resp = Some(resp);
-        if !retryable {
-            break;
-        }
-    }
-    Ok(last_resp.unwrap_or_else(|| {
-        let mut r = Response::new(Body::from("no upstream segment candidates"));
-        *r.status_mut() = StatusCode::BAD_GATEWAY;
-        r
-    }))
+    Ok(proxy_http_stream_with_fallback(
+        &state.http_client,
+        &target.urls,
+        &fwd_headers,
+        &req_headers,
+    )
+    .await)
 }
 
 pub async fn stream_media(
