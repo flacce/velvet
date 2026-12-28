@@ -47,6 +47,31 @@ fn attempt_play(ctx: RoomCtx, v: &web_sys::HtmlVideoElement) {
     }
 }
 
+/// Sends a user-initiated play/pause command without ever broadcasting an unready `0.0` position.
+pub(super) fn manual_toggle_play(ctx: RoomCtx, lang: Lang, show_hud: bool) {
+    let Some(v) = video_el() else {
+        return;
+    };
+    let pos = (ctx.media_ready.get_untracked()
+        && v.ready_state() >= 1
+        && ctx.pending_seek.get_untracked().is_none())
+    .then(|| v.current_time());
+    if v.paused() {
+        ctx.send_ws(&WsClientMsg::Play { position_secs: pos });
+        attempt_play(ctx, &v);
+        if show_hud {
+            ctx.show_hud(lang.pick("▶ 播放", "▶ Play").to_string());
+        }
+    } else {
+        ctx.send_ws(&WsClientMsg::Pause { position_secs: pos });
+        let _ = v.pause();
+        ctx.playing.set(false);
+        if show_hud {
+            ctx.show_hud(lang.pick("⏸ 暂停", "⏸ Pause").to_string());
+        }
+    }
+}
+
 pub fn reconcile_playback(ctx: RoomCtx) {
     let Some(v) = video_el() else {
         return;

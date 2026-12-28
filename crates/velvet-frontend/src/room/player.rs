@@ -12,23 +12,14 @@ use crate::icons::icon;
 use crate::storage::{format_time, set_str, SKIP_SPONSOR_KEY, THEATER_KEY, VOL_KEY};
 
 use super::state::{video_el, RoomCtx, DM_COLORS, PLAYBACK_RATES};
+use super::ws::manual_toggle_play;
 
 #[component]
 pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
     let lang = use_lang();
 
     let toggle_play = move |_| {
-        let Some(v) = video_el() else { return; };
-        let pos = v.current_time();
-        if v.paused() {
-            ctx.send_ws(&WsClientMsg::Play { position_secs: Some(pos) });
-            let _ = v.play();
-            ctx.show_hud(lang.get_untracked().pick("▶ 播放", "▶ Play").to_string());
-        } else {
-            ctx.send_ws(&WsClientMsg::Pause { position_secs: Some(pos) });
-            let _ = v.pause();
-            ctx.show_hud(lang.get_untracked().pick("⏸ 暂停", "⏸ Pause").to_string());
-        }
+        manual_toggle_play(ctx, lang.get_untracked(), true);
     };
 
     let seek_delta = move |delta: f64| {

@@ -25,7 +25,10 @@ use crate::storage::{format_time, get_str, now_ms, SKIP_SPONSOR_KEY, THEATER_KEY
 use self::player::{ComposerBar, PlayerDock};
 use self::sidebar::{AddMediaModal, Sidebar};
 use self::state::{video_el, ChatEntry, RoomCtx};
-use self::ws::{clear_reconnect_timer, close_transports, connect_ws, load_media, reconcile_playback};
+use self::ws::{
+    clear_reconnect_timer, close_transports, connect_ws, load_media, manual_toggle_play,
+    reconcile_playback,
+};
 
 #[component]
 pub fn RoomView(
@@ -171,16 +174,7 @@ pub fn RoomView(
         match ev.key().as_str() {
             " " | "k" | "K" => {
                 ev.prevent_default();
-                if let Some(v) = video_el() {
-                    let pos = v.current_time();
-                    if v.paused() {
-                        ctx.send_ws(&WsClientMsg::Play { position_secs: Some(pos) });
-                        let _ = v.play();
-                    } else {
-                        ctx.send_ws(&WsClientMsg::Pause { position_secs: Some(pos) });
-                        let _ = v.pause();
-                    }
-                }
+                manual_toggle_play(ctx, lang.get_untracked(), false);
             }
             "f" | "F" => {
                 if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
@@ -230,22 +224,14 @@ pub fn RoomView(
         }
     };
 
+    // Native <video> play/pause events reflect browser/engine state (loading, buffering,
+    // autoplay blocking, backgrounding), so only update local UI here — never broadcast them.
     let on_play = move |_| {
         ctx.playing.set(true);
         ctx.autoplay_blocked.set(false);
-        if !ctx.suppressing.get_untracked()
-            && let Some(v) = video_el()
-        {
-            ctx.send_ws(&WsClientMsg::Play { position_secs: Some(v.current_time()) });
-        }
     };
     let on_pause = move |_| {
         ctx.playing.set(false);
-        if !ctx.suppressing.get_untracked()
-            && let Some(v) = video_el()
-        {
-            ctx.send_ws(&WsClientMsg::Pause { position_secs: Some(v.current_time()) });
-        }
     };
     let on_loadedmetadata = move |_| {
         ctx.media_ready.set(true);
@@ -266,19 +252,7 @@ pub fn RoomView(
             reconcile_playback(ctx);
             return;
         }
-        let Some(v) = video_el() else {
-            return;
-        };
-        let pos = v.current_time();
-        if v.paused() {
-            ctx.send_ws(&WsClientMsg::Play { position_secs: Some(pos) });
-            let _ = v.play();
-            ctx.show_hud(lang.get_untracked().pick("▶ 播放", "▶ Play").to_string());
-        } else {
-            ctx.send_ws(&WsClientMsg::Pause { position_secs: Some(pos) });
-            let _ = v.pause();
-            ctx.show_hud(lang.get_untracked().pick("⏸ 暂停", "⏸ Pause").to_string());
-        }
+        manual_toggle_play(ctx, lang.get_untracked(), true);
     };
     let on_error = move |_| {
         if let Some(v) = video_el() {
