@@ -188,10 +188,22 @@ const AUTO_PROBE_HOSTS: &[&str] = &[
     "upos-sz-mirroralib.bilivideo.com",
 ];
 
-const MAX_PROBE_CANDIDATES: usize = 6;
+const MAX_PROBE_CANDIDATES: usize = 8;
 const PROBE_TIMEOUT_MS: u64 = 2000;
 
-/// Builds deduplicated fallback URLs for a Bilibili DASH stream (raw candidates + ali/cos mirrors).
+fn is_clean_upos_url(raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw) else {
+        return false;
+    };
+    let host = parsed.host_str().unwrap_or("");
+    let path = parsed.path();
+    if !is_standard_upos_mirror(host, path) || path.contains("/v1/resource") || path.contains("/v2/resource") {
+        return false;
+    }
+    !parsed.query_pairs().any(|(k, v)| k == "os" && v == "mcdn")
+}
+
+/// Builds deduplicated fallback URLs for a Bilibili DASH stream (raw candidates + clean ali/cos mirrors).
 pub fn build_bili_fallback_urls(primary: &str, candidates: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut push_unique = |u: String| {
@@ -200,7 +212,7 @@ pub fn build_bili_fallback_urls(primary: &str, candidates: &[String]) -> Vec<Str
         }
     };
     for c in candidates {
-        if !c.is_empty() && c.contains("/upgcxcode/") {
+        if is_clean_upos_url(c) {
             for host in ["upos-sz-mirrorali.bilivideo.com", "upos-sz-mirrorcos.bilivideo.com"] {
                 if let Some(rewritten) = rewrite_url_host(c, host) {
                     push_unique(rewritten);
@@ -224,11 +236,18 @@ pub fn build_bili_probe_urls(primary: &str, candidates: &[String]) -> Vec<String
         }
     };
     push_unique(primary.to_string());
+    // Include raw clean UPOS candidates before synthetic mirror rewrites.
+    for c in candidates {
+        if is_clean_upos_url(c) {
+            push_unique(c.clone());
+        }
+    }
+    // Only rewrite a genuine non-mcdn UPOS URL; rewriting an mcdn /v1/resource/ URL yields 403.
     let base = candidates
         .iter()
         .map(String::as_str)
-        .find(|c| !c.is_empty() && c.contains("/upgcxcode/"))
-        .or_else(|| (!primary.is_empty() && primary.contains("/upgcxcode/")).then_some(primary));
+        .find(|c| is_clean_upos_url(c))
+        .or_else(|| is_clean_upos_url(primary).then_some(primary));
     if let Some(base) = base {
         for host in AUTO_PROBE_HOSTS {
             if let Some(rewritten) = rewrite_url_host(base, host) {
@@ -681,5 +700,19 @@ mod tests {
         uniq.sort();
         uniq.dedup();
         assert_eq!(uniq.len(), probed.len());
+    }
+
+    #[test]
+    fn build_bili_probe_urls_never_rewrites_mcdn_url() {
+        let mcdn = "https://xy123.mcdn.bilivideo.cn:8082/v1/resource/upgcxcode/58/77/file.m4s?e=1";
+        let upos = "https://upos-sz-mirrorhw.bilivideo.com/upgcxcode/58/77/file.m4s?e=1";
+        let candidates = vec![mcdn.to_string(), upos.to_string()];
+        let probed = build_bili_probe_urls(upos, &candidates);
+        assert!(probed.iter().all(|u| !u.contains("mirrorali.bilivideo.com/v1/resource")));
+        assert!(probed.iter().all(|u| !u.contains("mirrorcos.bilivideo.com/v1/resource")));
+        assert!(probed.iter().any(|u| u.contains("mirrorali.bilivideo.com/upgcxcode/")));
+        assert!(probed.iter().any(|u| u == upos));
+        let fallbacks = build_bili_fallback_urls(upos, &candidates);
+        assert!(fallbacks.iter().all(|u| !u.contains("mirrorali.bilivideo.com/v1/resource")));
     }
 }
