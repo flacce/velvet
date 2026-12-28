@@ -1,13 +1,14 @@
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use uuid::Uuid;
 use velvet_common::models::{
     MediaCdnOption, MediaItem, MediaQualityOption, PlaybackEngineHint, PlaybackState, PlaylistItem,
     Room, RoomMember,
 };
 use velvet_common::ws::WsClientMsg;
-use web_sys::WebSocket;
+use web_sys::{EventSource, WebSocket};
 
-use crate::api::BiliSponsorSegment;
+use crate::api::{self, BiliSponsorSegment};
 use crate::storage::{get_str, set_str, CDN_KEY, QN_KEY};
 
 pub const DM_COLORS: &[&str] = &["#ffffff", "#ff5a64", "#fbbf24", "#34d399", "#60a5fa", "#c084fc"];
@@ -41,6 +42,8 @@ pub struct RoomCtx {
     pub last_revision: RwSignal<u64>,
     pub drift_secs: RwSignal<Option<f64>>,
     pub ws_handle: StoredValue<Option<WebSocket>, LocalStorage>,
+    pub sse_handle: StoredValue<Option<EventSource>, LocalStorage>,
+    pub use_sse: RwSignal<bool>,
     pub ws_disposed: RwSignal<bool>,
     pub ws_reconnect_attempt: RwSignal<u32>,
     pub ws_ever_connected: RwSignal<bool>,
@@ -96,6 +99,22 @@ impl RoomCtx {
     }
 
     pub fn send_ws(&self, msg: &WsClientMsg) {
+        if self.use_sse.get_untracked() {
+            let Some(session_id) = self.my_session_id.get_untracked() else {
+                return;
+            };
+            let room_id = self.room_id.get_untracked();
+            let payload = msg.clone();
+            let ctx = *self;
+            spawn_local(async move {
+                if let Ok(replies) = api::post_room_event(&room_id, session_id, &payload).await {
+                    for reply in replies {
+                        super::ws::handle_server_msg(ctx, reply);
+                    }
+                }
+            });
+            return;
+        }
         self.ws_handle.with_value(|opt| {
             if let Some(ws) = opt
                 && ws.ready_state() == WebSocket::OPEN

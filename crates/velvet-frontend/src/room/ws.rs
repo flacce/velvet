@@ -4,12 +4,12 @@ use velvet_common::models::{PlaybackState, RoomMember};
 use velvet_common::ws::{WsClientMsg, WsServerMsg};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
-use web_sys::{MessageEvent, WebSocket};
+use web_sys::{EventSource, MessageEvent, WebSocket};
 
 use crate::api;
 use crate::bridge::{bridge_attach, bridge_danmaku_load, bridge_danmaku_push_live, bridge_detach};
 use crate::i18n::Lang;
-use crate::storage::{get_str, get_token, now_ms, ws_url_for_room, BILI_PLAY_PID_KEY};
+use crate::storage::{get_str, get_token, now_ms, sse_url_for_room, ws_url_for_room, BILI_PLAY_PID_KEY};
 
 use super::state::{engine_hint_str, now_hhmm, video_el, with_suppress, ChatEntry, RoomCtx};
 
@@ -164,18 +164,31 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
     });
 }
 
-pub fn connect_ws(ctx: RoomCtx, lang: RwSignal<Lang>) {
-    if ctx.ws_disposed.get_untracked() {
-        return;
-    }
-    let conn_gen = ctx.ws_gen.get_untracked().wrapping_add(1);
-    ctx.ws_gen.set(conn_gen);
-    clear_reconnect_timer(ctx);
+pub fn close_transports(ctx: RoomCtx) {
     ctx.ws_handle.update_value(|opt| {
         if let Some(old) = opt.take() {
             let _ = old.close();
         }
     });
+    ctx.sse_handle.update_value(|opt| {
+        if let Some(old) = opt.take() {
+            old.close();
+        }
+    });
+}
+
+pub fn connect_ws(ctx: RoomCtx, lang: RwSignal<Lang>) {
+    if ctx.ws_disposed.get_untracked() {
+        return;
+    }
+    if ctx.use_sse.get_untracked() {
+        connect_sse(ctx, lang);
+        return;
+    }
+    let conn_gen = ctx.ws_gen.get_untracked().wrapping_add(1);
+    ctx.ws_gen.set(conn_gen);
+    clear_reconnect_timer(ctx);
+    close_transports(ctx);
 
     let room_id = ctx.room_id.get_untracked();
     let url = ws_url_for_room(&room_id);
@@ -185,15 +198,19 @@ pub fn connect_ws(ctx: RoomCtx, lang: RwSignal<Lang>) {
     ctx.ws_label.set(lang.get_untracked().pick("连接中…", "Connecting…").to_string());
 
     let Ok(ws) = WebSocket::new(&url) else {
-        ctx.ws_connected.set(false);
-        schedule_reconnect(ctx, lang);
+        connect_sse(ctx, lang);
         return;
     };
+
+    let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+    let opened_for_open = std::rc::Rc::clone(&opened);
+    let opened_for_close = std::rc::Rc::clone(&opened);
 
     let on_open = Closure::<dyn FnMut()>::new(move || {
         if ctx.ws_disposed.get_untracked() || ctx.ws_gen.get_untracked() != conn_gen {
             return;
         }
+        opened_for_open.set(true);
         let is_reconnect = ctx.ws_ever_connected.get_untracked();
         ctx.ws_ever_connected.set(true);
         ctx.ws_reconnect_attempt.set(0);
@@ -213,6 +230,11 @@ pub fn connect_ws(ctx: RoomCtx, lang: RwSignal<Lang>) {
             return;
         }
         ctx.ws_connected.set(false);
+        // Fall back to SSE + HTTP POST when WebSocket upgrade is rejected or stripped by a CDN.
+        if !opened_for_close.get() {
+            connect_sse(ctx, lang);
+            return;
+        }
         schedule_reconnect(ctx, lang);
     });
     ws.set_onclose(Some(on_close.as_ref().unchecked_ref()));
@@ -234,6 +256,79 @@ pub fn connect_ws(ctx: RoomCtx, lang: RwSignal<Lang>) {
     on_msg.forget();
 
     ctx.ws_handle.set_value(Some(ws));
+}
+
+pub fn connect_sse(ctx: RoomCtx, lang: RwSignal<Lang>) {
+    if ctx.ws_disposed.get_untracked() {
+        return;
+    }
+    let conn_gen = ctx.ws_gen.get_untracked().wrapping_add(1);
+    ctx.ws_gen.set(conn_gen);
+    clear_reconnect_timer(ctx);
+    close_transports(ctx);
+    ctx.use_sse.set(true);
+
+    let room_id = ctx.room_id.get_untracked();
+    let url = sse_url_for_room(&room_id);
+    ctx.ws_label
+        .set(lang.get_untracked().pick("连接中 (SSE)…", "Connecting (SSE)…").to_string());
+
+    let Ok(es) = EventSource::new(&url) else {
+        ctx.ws_connected.set(false);
+        schedule_reconnect(ctx, lang);
+        return;
+    };
+
+    let on_open = Closure::<dyn FnMut()>::new(move || {
+        if ctx.ws_disposed.get_untracked() || ctx.ws_gen.get_untracked() != conn_gen {
+            return;
+        }
+        ctx.ws_ever_connected.set(true);
+        ctx.ws_reconnect_attempt.set(0);
+        clear_reconnect_timer(ctx);
+        ctx.ws_connected.set(true);
+        ctx.ws_label
+            .set(lang.get_untracked().pick("已连接 (SSE)", "Live (SSE)").to_string());
+    });
+    es.set_onopen(Some(on_open.as_ref().unchecked_ref()));
+    on_open.forget();
+
+    let es_for_err = es.clone();
+    let on_error = Closure::<dyn FnMut()>::new(move || {
+        if ctx.ws_disposed.get_untracked() || ctx.ws_gen.get_untracked() != conn_gen {
+            return;
+        }
+        ctx.ws_connected.set(false);
+        if es_for_err.ready_state() == EventSource::CLOSED {
+            schedule_reconnect(ctx, lang);
+        } else {
+            ctx.ws_label
+                .set(lang.get_untracked().pick("重连中 (SSE)…", "Reconnecting (SSE)…").to_string());
+        }
+    });
+    es.set_onerror(Some(on_error.as_ref().unchecked_ref()));
+    on_error.forget();
+
+    let on_msg = Closure::<dyn FnMut(MessageEvent)>::new(move |ev: MessageEvent| {
+        if ctx.ws_disposed.get_untracked() || ctx.ws_gen.get_untracked() != conn_gen {
+            return;
+        }
+        let Some(txt) = ev.data().as_string() else {
+            return;
+        };
+        let Ok(msg) = serde_json::from_str::<WsServerMsg>(&txt) else {
+            return;
+        };
+        let is_welcome = matches!(msg, WsServerMsg::Welcome { .. });
+        handle_server_msg(ctx, msg);
+        if is_welcome {
+            ctx.send_ws(&WsClientMsg::Ping { client_time_ms: now_ms() });
+        }
+    });
+    es.set_onmessage(Some(on_msg.as_ref().unchecked_ref()));
+    on_msg.forget();
+
+    ctx.sse_handle.set_value(Some(es));
 }
 
 pub fn clear_reconnect_timer(ctx: RoomCtx) {
@@ -269,7 +364,7 @@ fn schedule_reconnect(ctx: RoomCtx, lang: RwSignal<Lang>) {
     }
 }
 
-fn handle_server_msg(ctx: RoomCtx, msg: WsServerMsg) {
+pub(super) fn handle_server_msg(ctx: RoomCtx, msg: WsServerMsg) {
     match msg {
         WsServerMsg::Pong {
             client_time_ms,

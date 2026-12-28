@@ -12,7 +12,7 @@ The workspace is organized into 6 backend/shared crates plus a standalone Leptos
 | `velvet-storage` | Async SQLite WAL storage (`sqlx`), Argon2id password hashing, HS256 JWT (`jsonwebtoken`), CRUD repositories, and `BTreeMap` danmaku timeline index. |
 | `velvet-providers` | Media providers (`local`, `alist`, `direct`, `bilibili`), Bilibili WBI signing + `buvid3`/`buvid4` caching + DASH multi-quality + CDN switcher + **recommended feed / watch history / BSB SponsorBlock (`bsb.prts.cc`)** + pure-Rust MPD generator + native XML danmaku decoder, magic-bytes container sniffer, FFmpeg lossless fMP4 remuxing, and subtitle extraction. |
 | `velvet-realtime` | `DashMap`-backed `RoomHub`, `RoomChannel` playback state machine with **monotonic `Instant` clock anchor**, **`tokio::sync::watch<PlaybackState>`** decoupling, **zero-copy `Utf8Bytes` WebSocket fan-out**, RTT-aware position projection, and HTTP `206 Partial Content` local/upstream streaming proxy (256 KiB chunks). |
-| `velvet-frontend` | Pure-Rust **Leptos `0.8` CSR (WASM)** frontend (`room/{mod,state,ws,player,sidebar,bili_feed}.rs`) with mobile danmaku toggle, BSB SponsorBlock auto-skip toggle, `revision` guard, NTP min-RTT filter, smooth `±3%` rate-nudge sync, and thin `media_bridge.js` bindings. |
+| `velvet-frontend` | Pure-Rust **Leptos `0.8` CSR (WASM)** frontend (`room/{mod,state,ws,player,sidebar,bili_feed}.rs`) with automatic **WebSocket → SSE + HTTP POST fallback** for CDNs/proxies that strip WebSocket upgrades, mobile danmaku toggle, BSB SponsorBlock auto-skip toggle, `revision` guard, NTP min-RTT filter, smooth `±3%` rate-nudge sync, and thin `media_bridge.js` bindings. |
 | `velvet-webui` | Compile-time embedded assets (`velvet-frontend` WASM bundle + `css/` + `vendor/` + thin `js/{audio,danmaku,player}.js` bridges) pre-compressed with Brotli/Gzip, SHA-256 `ETag`, and SPA fallback. |
 | `velvet-server` | Single-binary CLI (`velvet`) wiring Axum `0.8.9`, `moka` resolve/MPD/segment caches, configurable CORS (`VELVET_CORS_ORIGINS`), per-IP auth rate limiting (`20 req / 60s`), Trace/JWT middleware, REST + WS routes, and graceful `SIGINT`/`SIGTERM` shutdown. |
 
@@ -55,6 +55,29 @@ velvet admin --db velvet.db --user root --password "new-secret"
 - **Auth rate limiting**: `/api/auth/login` and `/api/auth/register` enforce an in-memory per-IP sliding window (`20 req / 60s`, returning HTTP `429` with `RATE_LIMITED`). Client IP resolves from `X-Forwarded-For`, `X-Real-IP`, or socket `ConnectInfo`.
 - **Self-service password change**: Logged-in users can click their username in the top bar to change their password (`POST /api/auth/password`).
 - **Admin account management**: Administrators see **账号管理** in the top bar to list, create, ban/unban, promote/demote, reset passwords, and delete accounts (`GET/POST /api/admin/users`, `PUT/DELETE /api/admin/users/{id}`). The last active administrator cannot be deleted, banned, or demoted.
+
+### Reverse Proxy / CDN & WebSocket Fallback
+
+Velvet prefers WebSocket (`/api/rooms/{id}/ws?token=...`) for lowest-latency room synchronization. If a CDN or reverse proxy strips `Connection: Upgrade` / `Upgrade: websocket` (for example, returning HTTP `400 Connection header did not include 'upgrade'`), the frontend **automatically falls back** to:
+
+- `GET /api/rooms/{id}/events?token=...` — Server-Sent Events (SSE) downlink with 15s keep-alive heartbeats, `Cache-Control: no-cache, no-transform`, and `X-Accel-Buffering: no`.
+- `POST /api/rooms/{id}/events?session_id=...` — Authenticated HTTP JSON uplink returning direct replies (e.g. `Pong`, `StateSync`, `Error`).
+
+To enable native WebSocket pass-through behind Nginx, add:
+
+```nginx
+location /api/rooms/ {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+On Tencent EdgeOne / Cloudflare, enable **WebSocket** in the domain settings for native WS; otherwise Velvet will operate seamlessly over the SSE + POST fallback.
 
 ## Media Providers & Accounts
 

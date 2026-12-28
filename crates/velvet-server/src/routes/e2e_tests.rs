@@ -369,3 +369,128 @@ async fn e2e_auth_rate_limit_returns_429() {
     assert_eq!(body["code"], "RATE_LIMITED");
     assert_eq!(body["status"], 429);
 }
+
+#[tokio::test]
+async fn e2e_sse_fallback_and_post_events() {
+    let srv = TestServer::spawn(false).await;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .expect("build http client");
+
+    let login: Value = client
+        .post(srv.url("/api/auth/login"))
+        .json(&json!({
+            "username": "root",
+            "password": "secret-password"
+        }))
+        .send()
+        .await
+        .expect("login")
+        .json()
+        .await
+        .expect("login json");
+    let token = login["token"].as_str().expect("jwt token").to_string();
+
+    let room: Value = client
+        .post(srv.url("/api/rooms"))
+        .bearer_auth(&token)
+        .json(&json!({
+            "title": "SSE Room",
+            "slug": "sse-room"
+        }))
+        .send()
+        .await
+        .expect("create room")
+        .json()
+        .await
+        .expect("room json");
+    let room_id = room["id"].as_str().expect("room id").to_string();
+
+    // Open SSE stream
+    let mut sse_resp = client
+        .get(srv.url(&format!("/api/rooms/{room_id}/events?token={token}")))
+        .send()
+        .await
+        .expect("GET SSE events");
+    assert_eq!(sse_resp.status(), StatusCode::OK);
+    assert!(
+        sse_resp
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("text/event-stream"))
+    );
+    assert_eq!(
+        sse_resp
+            .headers()
+            .get("cache-control")
+            .and_then(|v| v.to_str().ok()),
+        Some("no-cache, no-transform")
+    );
+    assert_eq!(
+        sse_resp
+            .headers()
+            .get("x-accel-buffering")
+            .and_then(|v| v.to_str().ok()),
+        Some("no")
+    );
+
+    let mut buf = String::new();
+    let session_id = loop {
+        let chunk = sse_resp
+            .chunk()
+            .await
+            .expect("read sse chunk")
+            .expect("unexpected EOF before welcome");
+        buf.push_str(&String::from_utf8_lossy(&chunk));
+        if let Some(line) = buf.lines().find(|l| l.starts_with("data:")) {
+            let payload = line.trim_start_matches("data:").trim();
+            let msg: WsServerMsg = serde_json::from_str(payload).expect("parse SSE welcome");
+            match msg {
+                WsServerMsg::Welcome { session_id, .. } => break session_id,
+                other => panic!("expected Welcome as first SSE event, got {other:?}"),
+            }
+        }
+    };
+
+    // Wrong session ID must be rejected
+    let bad = client
+        .post(srv.url(&format!(
+            "/api/rooms/{room_id}/events?session_id={}",
+            uuid::Uuid::new_v4()
+        )))
+        .bearer_auth(&token)
+        .json(&WsClientMsg::Ping { client_time_ms: 1 })
+        .send()
+        .await
+        .expect("POST with wrong session");
+    assert_eq!(bad.status(), StatusCode::FORBIDDEN);
+
+    // Valid session ID returns Pong directly
+    let ping_ts = 1_700_000_000_123i64;
+    let replies: Vec<WsServerMsg> = client
+        .post(srv.url(&format!(
+            "/api/rooms/{room_id}/events?session_id={session_id}"
+        )))
+        .bearer_auth(&token)
+        .json(&WsClientMsg::Ping {
+            client_time_ms: ping_ts,
+        })
+        .send()
+        .await
+        .expect("POST Ping")
+        .error_for_status()
+        .expect("POST Ping status")
+        .json()
+        .await
+        .expect("POST Ping json");
+
+    assert!(matches!(
+        replies.first(),
+        Some(WsServerMsg::Pong {
+            client_time_ms,
+            server_time_ms
+        }) if *client_time_ms == ping_ts && *server_time_ms > 0
+    ));
+}

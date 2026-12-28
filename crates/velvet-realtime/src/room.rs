@@ -767,6 +767,15 @@ impl RoomChannel {
         self.state.lock().members.len()
     }
 
+    /// Returns `true` if `session_id` is currently joined and belongs to `user_id`.
+    pub fn has_member_session(&self, session_id: Uuid, user_id: Uuid) -> bool {
+        self.state
+            .lock()
+            .members
+            .iter()
+            .any(|m| m.session_id == session_id && m.user_id == Some(user_id))
+    }
+
     /// Returns `true` if no members are currently connected.
     pub fn is_empty(&self) -> bool {
         self.state.lock().members.is_empty()

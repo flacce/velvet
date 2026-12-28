@@ -90,3 +90,9 @@ pub fn ws_url_for_room(room_id: &str) -> String {
     let room = js_sys::encode_uri_component(room_id);
     format!("{proto}//{host}/api/rooms/{room}/ws?token={token}")
 }
+
+pub fn sse_url_for_room(room_id: &str) -> String {
+    let token = js_sys::encode_uri_component(&get_token());
+    let room = js_sys::encode_uri_component(room_id);
+    format!("/api/rooms/{room}/events?token={token}")
+}

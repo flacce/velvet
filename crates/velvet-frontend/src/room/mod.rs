@@ -25,7 +25,7 @@ use crate::storage::{format_time, get_str, now_ms, SKIP_SPONSOR_KEY, THEATER_KEY
 use self::player::{ComposerBar, PlayerDock};
 use self::sidebar::{AddMediaModal, Sidebar};
 use self::state::{video_el, ChatEntry, RoomCtx};
-use self::ws::{clear_reconnect_timer, connect_ws, load_media};
+use self::ws::{clear_reconnect_timer, close_transports, connect_ws, load_media};
 
 #[component]
 pub fn RoomView(
@@ -57,6 +57,8 @@ pub fn RoomView(
         last_revision: RwSignal::new(0),
         drift_secs: RwSignal::new(None),
         ws_handle: StoredValue::new_local(None),
+        sse_handle: StoredValue::new_local(None),
+        use_sse: RwSignal::new(false),
         ws_disposed: RwSignal::new(false),
         ws_reconnect_attempt: RwSignal::new(0),
         ws_ever_connected: RwSignal::new(false),
@@ -193,11 +195,7 @@ pub fn RoomView(
         });
         ctx.ws_disposed.set(true);
         clear_reconnect_timer(ctx);
-        ctx.ws_handle.update_value(|opt| {
-            if let Some(ws) = opt.take() {
-                let _ = ws.close();
-            }
-        });
+        close_transports(ctx);
         bridge_destroy();
     });
 

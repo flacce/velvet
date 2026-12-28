@@ -10,6 +10,7 @@ use velvet_common::dto::{
     RoomSummary, UserListResponse,
 };
 use velvet_common::models::{PlaylistItem, ProviderConfig, ProviderKind, PublicUser};
+use velvet_common::ws::{WsClientMsg, WsServerMsg};
 
 use crate::storage::get_token;
 
@@ -324,4 +325,18 @@ pub async fn fetch_bili_sponsor(target: &str) -> Result<Vec<BiliSponsorSegment>,
     req::<Wrap>(Method::GET, &format!("/api/media/sponsor?target={t}"), None::<&()>)
         .await
         .map(|w| w.segments)
+}
+
+pub async fn post_room_event(
+    room_id: &str,
+    session_id: Uuid,
+    msg: &WsClientMsg,
+) -> Result<Vec<WsServerMsg>, String> {
+    let enc = js_sys::encode_uri_component(room_id);
+    req(
+        Method::POST,
+        &format!("/api/rooms/{enc}/events?session_id={session_id}"),
+        Some(msg),
+    )
+    .await
 }

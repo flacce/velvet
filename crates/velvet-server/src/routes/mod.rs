@@ -110,6 +110,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/rooms/{id}/ws", get(ws::ws_room_handler))
         .route(
+            "/rooms/{id}/events",
+            get(ws::sse_room_events).post(ws::post_room_event),
+        )
+        .route(
             "/providers",
             get(providers::list_providers).post(providers::create_provider),
         )

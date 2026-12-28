@@ -1,21 +1,27 @@
-//! WebSocket upgrade handler bridging `velvet-realtime` with SQLite playlist & danmaku persistence.
+//! WebSocket and SSE fallback handlers bridging `velvet-realtime` with SQLite persistence.
 
+use std::convert::Infallible;
 use std::sync::Arc;
+use std::time::Duration;
 
+use axum::Json;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
-use axum::response::Response;
+use axum::extract::{Path, Query, State};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
 use chrono::Utc;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{SinkExt, Stream, StreamExt};
+use http::{HeaderValue, header};
 use serde::{Deserialize, Serialize};
-use velvet_common::{DanmakuItem, WsClientMsg, WsServerMsg};
-use velvet_realtime::{RoomChannel, now_unix_ms};
 use tokio::sync::broadcast::error::RecvError;
+use tokio_stream::wrappers::UnboundedReceiverStream;
 use tracing::{debug, trace, warn};
 use uuid::Uuid;
+use velvet_common::{AppError, DanmakuItem, WsClientMsg, WsServerMsg};
+use velvet_realtime::{RoomChannel, now_unix_ms};
 
 use crate::auth_mw::AuthUser;
-use crate::state::{ApiError, AppState};
+use crate::state::{ApiError, ApiResult, AppState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct PersistedPlayback {
@@ -53,13 +59,23 @@ async fn persist_playback_snapshot(state: &AppState, room_id: Uuid, channel: &Ro
     }
 }
 
-pub async fn ws_room_handler(
-    ws: WebSocketUpgrade,
-    State(state): State<AppState>,
-    AuthUser(claims): AuthUser,
-    Path(id_or_slug): Path<String>,
-) -> Result<Response, ApiError> {
-    let room = state.resolve_room(&id_or_slug).await?;
+fn should_persist_client_msg(msg: &WsClientMsg) -> bool {
+    matches!(
+        msg,
+        WsClientMsg::Play { .. }
+            | WsClientMsg::Pause { .. }
+            | WsClientMsg::Seek { .. }
+            | WsClientMsg::SetRate { .. }
+            | WsClientMsg::SetMedia { .. }
+            | WsClientMsg::SyncUpdate { .. }
+    )
+}
+
+async fn prepare_room_channel(
+    state: &AppState,
+    id_or_slug: &str,
+) -> Result<(Uuid, String, Arc<RoomChannel>), ApiError> {
+    let room = state.resolve_room(id_or_slug).await?;
     let room_key = room.id.to_string();
     let channel = state
         .hub
@@ -69,7 +85,7 @@ pub async fn ws_room_handler(
         && let Some(current_id) = room.current_media_id
         && let Ok(Some(item)) = state.storage.get_playlist_item(current_id).await
     {
-        let (pos, rate) = match load_persisted_playback(&state, room.id).await {
+        let (pos, rate) = match load_persisted_playback(state, room.id).await {
             Some(saved) if saved.media_id == Some(item.media.id) => {
                 (saved.position_secs, saved.playback_rate)
             }
@@ -78,9 +94,189 @@ pub async fn ws_room_handler(
         channel.restore_playback_system(Some(item.media), pos, rate);
     }
 
+    Ok((room.id, room_key, channel))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SseMessageQuery {
+    pub session_id: Uuid,
+}
+
+struct SseSessionGuard {
+    state: AppState,
+    channel: Arc<RoomChannel>,
+    room_key: String,
+    room_id: Uuid,
+    session_id: Uuid,
+}
+
+impl Drop for SseSessionGuard {
+    fn drop(&mut self) {
+        let state = self.state.clone();
+        let channel = Arc::clone(&self.channel);
+        let room_key = self.room_key.clone();
+        let room_id = self.room_id;
+        let session_id = self.session_id;
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                persist_playback_snapshot(&state, room_id, &channel).await;
+                channel.leave(session_id);
+                state.hub.remove_if_empty(&room_key);
+            });
+        } else {
+            channel.leave(session_id);
+            state.hub.remove_if_empty(&room_key);
+        }
+    }
+}
+
+pub async fn ws_room_handler(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+    AuthUser(claims): AuthUser,
+    Path(id_or_slug): Path<String>,
+) -> Result<Response, ApiError> {
+    let (room_id, room_key, channel) = prepare_room_channel(&state, &id_or_slug).await?;
+
     Ok(ws.on_upgrade(move |socket| async move {
-        drive_room_ws(socket, state, channel, room_key, room.id, claims.sub, claims.username).await;
+        drive_room_ws(socket, state, channel, room_key, room_id, claims.sub, claims.username).await;
     }))
+}
+
+/// Server-Sent Events fallback for CDNs and proxies that strip WebSocket upgrade headers.
+pub async fn sse_room_events(
+    State(state): State<AppState>,
+    AuthUser(claims): AuthUser,
+    Path(id_or_slug): Path<String>,
+) -> ApiResult<Response> {
+    let (room_id, room_key, channel) = prepare_room_channel(&state, &id_or_slug).await?;
+
+    let outcome = match channel.join(Some(claims.sub), claims.username) {
+        Ok(o) => o,
+        Err(err_msg) => {
+            state.hub.remove_if_empty(&room_key);
+            let mut resp = Response::new(axum::body::Body::from(
+                serde_json::to_string(&*err_msg).unwrap_or_default(),
+            ));
+            *resp.status_mut() = http::StatusCode::CONFLICT;
+            resp.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            );
+            return Ok(resp);
+        }
+    };
+
+    let session_id = outcome.session_id;
+    let mut rx = outcome.rx;
+    let (tx, event_rx) = tokio::sync::mpsc::unbounded_channel::<Result<Event, Infallible>>();
+
+    if let Ok(json) = serde_json::to_string(&outcome.welcome) {
+        let _ = tx.send(Ok(Event::default().data(json)));
+    }
+    for msg in &outcome.recent_chat {
+        if let Ok(json) = serde_json::to_string(msg) {
+            let _ = tx.send(Ok(Event::default().data(json)));
+        }
+    }
+
+    let guard_state = state.clone();
+    let guard_channel = Arc::clone(&channel);
+    let guard_room_key = room_key.clone();
+    tokio::spawn(async move {
+        let _guard = SseSessionGuard {
+            state: guard_state,
+            channel: Arc::clone(&guard_channel),
+            room_key: guard_room_key,
+            room_id,
+            session_id,
+        };
+        loop {
+            tokio::select! {
+                _ = tx.closed() => break,
+                broadcast = rx.recv() => {
+                    match broadcast {
+                        Ok(server_msg) => {
+                            if let Ok(json) = serde_json::to_string(&server_msg)
+                                && tx.send(Ok(Event::default().data(json))).is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Err(RecvError::Lagged(skipped)) => {
+                            warn!(room = %room_key, %session_id, skipped, "sse client lagged; resending state");
+                            let snap = WsServerMsg::StateSync {
+                                state: channel.snapshot_state(),
+                                triggered_by: None,
+                                server_time_ms: now_unix_ms(),
+                            };
+                            if let Ok(json) = serde_json::to_string(&snap)
+                                && tx.send(Ok(Event::default().data(json))).is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Err(RecvError::Closed) => break,
+                    }
+                }
+            }
+        }
+    });
+
+    let stream: impl Stream<Item = Result<Event, Infallible>> = UnboundedReceiverStream::new(event_rx);
+    let sse = Sse::new(stream).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(15))
+            .text("ping"),
+    );
+
+    let mut resp = sse.into_response();
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, no-transform"),
+    );
+    resp.headers_mut().insert(
+        http::header::HeaderName::from_static("x-accel-buffering"),
+        HeaderValue::from_static("no"),
+    );
+    Ok(resp)
+}
+
+/// HTTP POST uplink counterpart to [`sse_room_events`].
+pub async fn post_room_event(
+    State(state): State<AppState>,
+    AuthUser(claims): AuthUser,
+    Path(id_or_slug): Path<String>,
+    Query(q): Query<SseMessageQuery>,
+    Json(mut client_msg): Json<WsClientMsg>,
+) -> ApiResult<Json<Vec<WsServerMsg>>> {
+    let room = state.resolve_room(&id_or_slug).await?;
+    let room_key = room.id.to_string();
+    let channel = state
+        .hub
+        .get(&room_key)
+        .ok_or_else(|| AppError::NotFound("房间实时会话不存在或已断开".to_string()))?;
+
+    if !channel.has_member_session(q.session_id, claims.sub) {
+        return Err(AppError::Forbidden("无效的房间会话，请重新连接".to_string()).into());
+    }
+
+    let should_persist = should_persist_client_msg(&client_msg);
+    handle_persistence_hooks(
+        &state,
+        &channel,
+        room.id,
+        claims.sub,
+        &claims.username,
+        &mut client_msg,
+    )
+    .await;
+    let replies = channel.handle_message(q.session_id, client_msg);
+    if should_persist {
+        persist_playback_snapshot(&state, room.id, &channel).await;
+    }
+
+    Ok(Json(replies))
 }
 
 async fn drive_room_ws(
@@ -127,15 +323,7 @@ async fn drive_room_ws(
                     Some(Ok(Message::Text(text))) => {
                         match serde_json::from_str::<WsClientMsg>(&text) {
                             Ok(mut client_msg) => {
-                                let should_persist = matches!(
-                                    client_msg,
-                                    WsClientMsg::Play { .. }
-                                        | WsClientMsg::Pause { .. }
-                                        | WsClientMsg::Seek { .. }
-                                        | WsClientMsg::SetRate { .. }
-                                        | WsClientMsg::SetMedia { .. }
-                                        | WsClientMsg::SyncUpdate { .. }
-                                );
+                                let should_persist = should_persist_client_msg(&client_msg);
                                 handle_persistence_hooks(&state, &channel, room_id, user_id, &username, &mut client_msg).await;
                                 for reply in channel.handle_message(session_id, client_msg) {
                                     if send_sink_json(&mut ws_tx, &reply).await.is_err() {
