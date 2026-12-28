@@ -34,6 +34,17 @@ pub fn remove_key(key: &str) {
     }
 }
 
+pub fn load_json_pref<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
+    let raw = get_str(key)?;
+    serde_json::from_str::<T>(&raw).ok()
+}
+
+pub fn save_json_pref<T: serde::Serialize>(key: &str, value: &T) {
+    if let Ok(json) = serde_json::to_string(value) {
+        set_str(key, &json);
+    }
+}
+
 pub fn get_token() -> String {
     get_str(TOKEN_KEY).unwrap_or_default()
 }

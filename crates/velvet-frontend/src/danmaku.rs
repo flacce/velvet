@@ -15,7 +15,7 @@ use web_sys::{
     ResizeObserver,
 };
 
-use crate::storage::{get_str, set_str};
+use crate::storage::{load_json_pref, save_json_pref};
 
 const PREFS_KEY: &str = "velvet_danmaku_prefs";
 const FONT: &str = r#"bold 20px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif"#;
@@ -59,16 +59,13 @@ impl DanmakuPrefs {
 }
 
 fn load_prefs() -> DanmakuPrefs {
-    get_str(PREFS_KEY)
-        .and_then(|raw| serde_json::from_str::<DanmakuPrefs>(&raw).ok())
+    load_json_pref::<DanmakuPrefs>(PREFS_KEY)
         .map(DanmakuPrefs::clamped)
         .unwrap_or_default()
 }
 
 fn save_prefs(prefs: DanmakuPrefs) {
-    if let Ok(json) = serde_json::to_string(&prefs) {
-        set_str(PREFS_KEY, &json);
-    }
+    save_json_pref(PREFS_KEY, &prefs);
 }
 
 fn get_dpr() -> f64 {
@@ -293,16 +290,16 @@ impl DanmakuState {
         {
             self.cursor = lower_bound_time(&self.items, cur);
         } else {
-            let mut to_spawn: Vec<(String, String, DanmakuMode)> = Vec::new();
-            while self.cursor < self.items.len() {
-                let it = &self.items[self.cursor];
-                if it.time_secs > cur {
-                    break;
-                }
-                to_spawn.push((it.text.clone(), it.color.clone(), it.mode));
-                self.cursor += 1;
+            let start = self.cursor;
+            let mut end = start;
+            while end < self.items.len() && self.items[end].time_secs <= cur {
+                end += 1;
             }
-            for (text, color, mode) in to_spawn {
+            self.cursor = end;
+            for idx in start..end {
+                let text = self.items[idx].text.clone();
+                let color = self.items[idx].color.clone();
+                let mode = self.items[idx].mode;
                 self.spawn(&text, &color, mode, false);
             }
         }
@@ -311,7 +308,7 @@ impl DanmakuState {
         self.ctx.save();
         self.ctx.set_global_alpha(self.prefs.opacity);
         let clock_ms = self.clock_ms;
-        let ctx = self.ctx.clone();
+        let ctx = &self.ctx;
         self.active.retain(|d| {
             let p = (clock_ms - d.born) / d.dur;
             if p >= 1.0 {

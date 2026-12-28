@@ -1,3 +1,4 @@
+mod add_media;
 mod bili_feed;
 mod player;
 mod sidebar;
@@ -21,8 +22,9 @@ use crate::icons::icon;
 use crate::modals::ShortcutsModal;
 use crate::storage::{format_time, get_str, now_ms, SKIP_SPONSOR_KEY, THEATER_KEY, VOL_KEY};
 
+use self::add_media::AddMediaModal;
 use self::player::{ComposerBar, PlayerDock};
-use self::sidebar::{AddMediaModal, Sidebar};
+use self::sidebar::Sidebar;
 use self::state::{video_el, ChatEntry, RoomCtx};
 use self::ws::{
     clear_reconnect_timer, close_transports, connect_ws, load_media, manual_toggle_play,

@@ -13,7 +13,7 @@ use web_sys::{
     HtmlVideoElement, MediaElementAudioSourceNode,
 };
 
-use crate::storage::{get_str, set_str};
+use crate::storage::{load_json_pref, save_json_pref};
 
 const STORAGE_KEY: &str = "velvet_audio_prefs";
 
@@ -54,16 +54,13 @@ impl AudioPrefs {
 }
 
 fn load_prefs() -> AudioPrefs {
-    get_str(STORAGE_KEY)
-        .and_then(|raw| serde_json::from_str::<AudioPrefs>(&raw).ok())
+    load_json_pref::<AudioPrefs>(STORAGE_KEY)
         .map(AudioPrefs::clamped)
         .unwrap_or_default()
 }
 
 fn save_prefs(prefs: AudioPrefs) {
-    if let Ok(json) = serde_json::to_string(&prefs) {
-        set_str(STORAGE_KEY, &json);
-    }
+    save_json_pref(STORAGE_KEY, &prefs);
 }
 
 struct AudioGraph {
