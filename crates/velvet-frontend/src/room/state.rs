@@ -9,6 +9,7 @@ use velvet_common::ws::WsClientMsg;
 use web_sys::{EventSource, WebSocket};
 
 use crate::api::{self, BiliSponsorSegment};
+use crate::i18n::Lang;
 use crate::storage::{get_str, set_str, CDN_KEY, QN_KEY};
 
 pub const DM_COLORS: &[&str] = &["#ffffff", "#ff5a64", "#fbbf24", "#34d399", "#60a5fa", "#c084fc"];
@@ -69,6 +70,12 @@ pub struct RoomCtx {
     pub engine_hint: RwSignal<String>,
     pub res_label: RwSignal<String>,
     pub hud_text: RwSignal<Option<String>>,
+    pub is_scrubbing: RwSignal<bool>,
+    pub controls_idle: RwSignal<bool>,
+    pub controls_locked: RwSignal<bool>,
+    pub lock_hint_visible: RwSignal<bool>,
+    pub idle_timer: StoredValue<Option<TimeoutHandle>, LocalStorage>,
+    pub lock_timer: StoredValue<Option<TimeoutHandle>, LocalStorage>,
 
     // Quality / CDN selectors & BSB SponsorBlock
     pub qualities: RwSignal<Vec<MediaQualityOption>>,
@@ -162,6 +169,81 @@ impl RoomCtx {
     pub fn save_cdn(&self, cdn: &str) {
         self.active_cdn.set(Some(cdn.to_string()));
         set_str(CDN_KEY, cdn);
+    }
+
+    pub fn clear_idle_timer(&self) {
+        self.idle_timer.update_value(|opt| {
+            if let Some(h) = opt.take() {
+                h.clear();
+            }
+        });
+    }
+
+    pub fn clear_lock_timer(&self) {
+        self.lock_timer.update_value(|opt| {
+            if let Some(h) = opt.take() {
+                h.clear();
+            }
+        });
+    }
+
+    pub fn wake_controls(&self) {
+        if self.controls_locked.get_untracked() {
+            self.flash_lock_hint();
+            return;
+        }
+        self.controls_idle.set(false);
+        self.clear_idle_timer();
+        let ctx = *self;
+        if let Ok(h) = set_timeout_with_handle(
+            move || {
+                ctx.idle_timer.set_value(None);
+                if ctx.playing.get_untracked()
+                    && !ctx.is_scrubbing.get_untracked()
+                    && ctx.current_media.get_untracked().is_some()
+                {
+                    ctx.controls_idle.set(true);
+                }
+            },
+            std::time::Duration::from_secs(3),
+        ) {
+            self.idle_timer.set_value(Some(h));
+        }
+    }
+
+    pub fn flash_lock_hint(&self) {
+        self.lock_hint_visible.set(true);
+        self.clear_lock_timer();
+        let ctx = *self;
+        if let Ok(h) = set_timeout_with_handle(
+            move || {
+                ctx.lock_timer.set_value(None);
+                if ctx.controls_locked.get_untracked() {
+                    ctx.lock_hint_visible.set(false);
+                }
+            },
+            std::time::Duration::from_secs(3),
+        ) {
+            self.lock_timer.set_value(Some(h));
+        }
+    }
+
+    pub fn set_controls_locked(&self, locked: bool, lang: Lang) {
+        self.controls_locked.set(locked);
+        if locked {
+            self.clear_idle_timer();
+            self.controls_idle.set(true);
+            self.flash_lock_hint();
+            self.show_hud(
+                lang.pick("已锁定，点击解锁", "Screen locked")
+                    .to_string(),
+            );
+        } else {
+            self.clear_lock_timer();
+            self.lock_hint_visible.set(false);
+            self.wake_controls();
+            self.show_hud(lang.pick("已解锁", "Unlocked").to_string());
+        }
     }
 }
 

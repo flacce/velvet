@@ -7,9 +7,9 @@ use crate::audio;
 use crate::danmaku;
 use crate::i18n::use_lang;
 use crate::icons::icon;
-use crate::storage::{format_time, set_str, SKIP_SPONSOR_KEY, THEATER_KEY, VOL_KEY};
+use crate::storage::{format_time, now_ms, set_str, SKIP_SPONSOR_KEY, THEATER_KEY, VOL_KEY};
 
-use super::state::{video_el, RoomCtx, DM_COLORS, PLAYBACK_RATES};
+use super::state::{video_el, with_suppress, RoomCtx, DM_COLORS, PLAYBACK_RATES};
 use super::ws::manual_toggle_play;
 
 #[component]
@@ -34,7 +34,16 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
     let scrub_pos = RwSignal::new(0.0_f64);
 
     let calc_scrub_pos = move |ev: &leptos::ev::PointerEvent| -> Option<f64> {
-        let dur = ctx.duration.get_untracked();
+        let mut dur = ctx.duration.get_untracked();
+        if dur <= 0.0
+            && let Some(v) = video_el()
+        {
+            let d = v.duration();
+            if d.is_finite() && d > 0.0 {
+                dur = d;
+                ctx.duration.set(d);
+            }
+        }
         if dur <= 0.0 {
             return None;
         }
@@ -47,6 +56,10 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
     };
 
     let on_scrub_down = move |ev: leptos::ev::PointerEvent| {
+        if ctx.controls_locked.get_untracked() {
+            ctx.flash_lock_hint();
+            return;
+        }
         let Some(pos) = calc_scrub_pos(&ev) else {
             return;
         };
@@ -59,7 +72,9 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
             let _ = target.set_pointer_capture(ev.pointer_id());
         }
         scrubbing.set(true);
+        ctx.is_scrubbing.set(true);
         scrub_pos.set(pos);
+        ctx.wake_controls();
     };
 
     let on_scrub_move = move |ev: leptos::ev::PointerEvent| {
@@ -77,6 +92,7 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
         if !scrubbing.get_untracked() {
             return;
         }
+        ev.stop_propagation();
         if let Some(target) = ev
             .current_target()
             .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
@@ -85,13 +101,35 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
         }
         let pos = calc_scrub_pos(&ev).unwrap_or_else(|| scrub_pos.get_untracked());
         scrubbing.set(false);
+        ctx.is_scrubbing.set(false);
         scrub_pos.set(pos);
-        if let Some(v) = video_el() {
-            v.set_current_time(pos);
-        }
         ctx.current_time.set(pos);
+        ctx.playback_state.update(|st| {
+            st.position_secs = pos;
+            st.updated_at_ms = now_ms() + ctx.clock_offset_ms.get_untracked();
+        });
+        if let Some(v) = video_el() {
+            with_suppress(ctx, || {
+                v.set_current_time(pos);
+            });
+        }
         ctx.send_ws(&WsClientMsg::Seek { position_secs: pos });
         ctx.show_hud(format_time(pos));
+        ctx.wake_controls();
+    };
+
+    let cancel_scrub = move |ev: leptos::ev::PointerEvent| {
+        if !scrubbing.get_untracked() {
+            return;
+        }
+        if let Some(target) = ev
+            .current_target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        {
+            let _ = target.release_pointer_capture(ev.pointer_id());
+        }
+        scrubbing.set(false);
+        ctx.is_scrubbing.set(false);
     };
 
     let display_time = move || {
@@ -120,13 +158,17 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
     };
 
     view! {
-        <div class="player-dock" id="r-dock">
+        <div class="player-dock" id="r-dock"
+             on:pointerdown=move |ev| {
+                 ev.stop_propagation();
+                 ctx.wake_controls();
+             }>
             <div class="scrub-wrap" id="r-scrub"
                  class:dragging=move || scrubbing.get()
                  on:pointerdown=on_scrub_down
                  on:pointermove=on_scrub_move
                  on:pointerup=finish_scrub
-                 on:pointercancel=finish_scrub>
+                 on:pointercancel=cancel_scrub>
                 <Show when=move || scrubbing.get()>
                     <div class="scrub-tip" style:left=pct_play>
                         {move || format_time(scrub_pos.get())}
@@ -262,6 +304,13 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
                             <option value=format!("{r}")>{format!("{r}×")}</option>
                         }).collect_view()}
                     </select>
+                    <button class="dock-btn lock-btn" type="button"
+                            title=move || lang.get().pick("锁定屏幕（防误触）", "Lock controls")
+                            on:click=move |_| {
+                                ctx.set_controls_locked(true, lang.get_untracked());
+                            }>
+                        {icon("lock", true)}
+                    </button>
                     <button class="dock-btn theater-btn" type="button"
                             title=move || lang.get().pick("剧场模式", "Theater Mode")
                             on:click=move |_| {

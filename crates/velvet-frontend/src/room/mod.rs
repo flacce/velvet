@@ -86,6 +86,12 @@ pub fn RoomView(
         engine_hint: RwSignal::new("native".to_string()),
         res_label: RwSignal::new(String::new()),
         hud_text: RwSignal::new(None),
+        is_scrubbing: RwSignal::new(false),
+        controls_idle: RwSignal::new(false),
+        controls_locked: RwSignal::new(false),
+        lock_hint_visible: RwSignal::new(false),
+        idle_timer: StoredValue::new_local(None),
+        lock_timer: StoredValue::new_local(None),
         qualities: RwSignal::new(Vec::new()),
         active_qn: RwSignal::new(None),
         cdns: RwSignal::new(Vec::new()),
@@ -165,12 +171,19 @@ pub fn RoomView(
             if ctx.ws_connected.get_untracked()
                 && ctx.media_ready.get_untracked()
                 && !ctx.suppressing.get_untracked()
+                && !ctx.is_scrubbing.get_untracked()
             {
                 reconcile_playback(ctx);
             }
         },
         std::time::Duration::from_secs(2),
     );
+
+    // Touch double-tap play/pause & single-tap dock toggle state
+    let touch_down_pos = StoredValue::new_local(None::<(i32, i32)>);
+    let last_touch_tap_ms = StoredValue::new_local(0_i64);
+    let ignore_click_until_ms = StoredValue::new_local(0_i64);
+    let single_tap_timer = StoredValue::new_local(None::<TimeoutHandle>);
 
     // Keyboard shortcuts
     let key_cb = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |ev: web_sys::KeyboardEvent| {
@@ -183,7 +196,12 @@ pub fn RoomView(
         match ev.key().as_str() {
             " " | "k" | "K" => {
                 ev.prevent_default();
+                if ctx.controls_locked.get_untracked() {
+                    ctx.flash_lock_hint();
+                    return;
+                }
                 manual_toggle_play(ctx, lang.get_untracked(), false);
+                ctx.wake_controls();
             }
             "f" | "F" => {
                 if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
@@ -194,7 +212,13 @@ pub fn RoomView(
                     }
                 }
             }
-            "t" | "T" => ctx.theater.update(|v| *v = !*v),
+            "t" | "T" => {
+                if ctx.controls_locked.get_untracked() {
+                    ctx.flash_lock_hint();
+                    return;
+                }
+                ctx.theater.update(|v| *v = !*v);
+            }
             "?" => ctx.show_shortcuts.update(|v| *v = !*v),
             _ => {}
         }
@@ -211,6 +235,13 @@ pub fn RoomView(
         if let Ok(h) = sync_handle {
             h.clear();
         }
+        single_tap_timer.update_value(|opt| {
+            if let Some(h) = opt.take() {
+                h.clear();
+            }
+        });
+        ctx.clear_idle_timer();
+        ctx.clear_lock_timer();
         key_cb_store.update_value(|opt| {
             if let Some(cb) = opt.take()
                 && let Some(w) = web_sys::window()
@@ -240,30 +271,128 @@ pub fn RoomView(
     let on_play = move |_| {
         ctx.playing.set(true);
         ctx.autoplay_blocked.set(false);
+        ctx.wake_controls();
     };
     let on_pause = move |_| {
         ctx.playing.set(false);
+        if !ctx.controls_locked.get_untracked() {
+            ctx.clear_idle_timer();
+            ctx.controls_idle.set(false);
+        }
+    };
+    let sync_duration = move || {
+        if let Some(v) = video_el() {
+            let d = v.duration();
+            if d.is_finite() && d > 0.0 {
+                ctx.duration.set(d);
+            }
+        }
     };
     let on_loadedmetadata = move |_| {
         ctx.media_ready.set(true);
+        sync_duration();
         reconcile_playback(ctx);
+    };
+    let on_durationchange = move |_| {
+        sync_duration();
     };
     let on_canplay = move |_| {
         ctx.media_ready.set(true);
+        sync_duration();
         if ctx.pending_seek.get_untracked().is_some() {
             reconcile_playback(ctx);
         }
     };
-    let on_video_click = move |_| {
+    let on_video_pointerdown = move |ev: leptos::ev::PointerEvent| {
+        let ptype = ev.pointer_type();
+        if ptype == "touch" || ptype == "pen" {
+            touch_down_pos.set_value(Some((ev.client_x(), ev.client_y())));
+        } else {
+            touch_down_pos.set_value(None);
+        }
+    };
+    let on_video_pointerup = move |ev: leptos::ev::PointerEvent| {
+        let ptype = ev.pointer_type();
+        if ptype != "touch" && ptype != "pen" {
+            return;
+        }
+        let down = touch_down_pos.get_value();
+        touch_down_pos.set_value(None);
+        let moved = down.is_some_and(|(x, y)| (ev.client_x() - x).abs() > 12 || (ev.client_y() - y).abs() > 12);
+        if moved {
+            return;
+        }
+        let now = now_ms();
+        ignore_click_until_ms.set_value(now + 450);
+
         if ctx.current_media.get_untracked().is_none() {
+            return;
+        }
+        if ctx.controls_locked.get_untracked() {
+            ctx.flash_lock_hint();
             return;
         }
         if ctx.autoplay_blocked.get_untracked() {
             ctx.autoplay_blocked.set(false);
             reconcile_playback(ctx);
+            ctx.wake_controls();
+            return;
+        }
+
+        let prev = last_touch_tap_ms.get_value();
+        if prev > 0 && now - prev <= 300 {
+            single_tap_timer.update_value(|opt| {
+                if let Some(h) = opt.take() {
+                    h.clear();
+                }
+            });
+            last_touch_tap_ms.set_value(0);
+            manual_toggle_play(ctx, lang.get_untracked(), true);
+            ctx.wake_controls();
+        } else {
+            last_touch_tap_ms.set_value(now);
+            single_tap_timer.update_value(|opt| {
+                if let Some(h) = opt.take() {
+                    h.clear();
+                }
+            });
+            if let Ok(h) = set_timeout_with_handle(
+                move || {
+                    single_tap_timer.set_value(None);
+                    if ctx.controls_locked.get_untracked() {
+                        ctx.flash_lock_hint();
+                    } else if ctx.controls_idle.get_untracked() {
+                        ctx.wake_controls();
+                    } else {
+                        ctx.clear_idle_timer();
+                        ctx.controls_idle.set(true);
+                    }
+                },
+                std::time::Duration::from_millis(300),
+            ) {
+                single_tap_timer.set_value(Some(h));
+            }
+        }
+    };
+    let on_video_click = move |_| {
+        if now_ms() < ignore_click_until_ms.get_value() {
+            return;
+        }
+        if ctx.current_media.get_untracked().is_none() {
+            return;
+        }
+        if ctx.controls_locked.get_untracked() {
+            ctx.flash_lock_hint();
+            return;
+        }
+        if ctx.autoplay_blocked.get_untracked() {
+            ctx.autoplay_blocked.set(false);
+            reconcile_playback(ctx);
+            ctx.wake_controls();
             return;
         }
         manual_toggle_play(ctx, lang.get_untracked(), true);
+        ctx.wake_controls();
     };
     let on_error = move |_| {
         if let Some(v) = video_el() {
@@ -283,7 +412,9 @@ pub fn RoomView(
     };
     let on_timeupdate = move |_| {
         if let Some(v) = video_el() {
-            ctx.current_time.set(v.current_time());
+            if !ctx.is_scrubbing.get_untracked() {
+                ctx.current_time.set(v.current_time());
+            }
             let d = v.duration();
             if d.is_finite() && d > 0.0 {
                 ctx.duration.set(d);
@@ -393,13 +524,38 @@ pub fn RoomView(
 
         <div class="watch" class:theater=move || ctx.theater.get()>
             <div class="watch-main">
-                <div class="stage" id="r-stage" tabindex="0">
+                <div class="stage" id="r-stage" tabindex="0"
+                     class:idle=move || ctx.controls_idle.get() || ctx.controls_locked.get()
+                     class:locked=move || ctx.controls_locked.get()
+                     on:pointermove=move |ev| {
+                         if ev.pointer_type() == "mouse" {
+                             ctx.wake_controls();
+                         }
+                     }>
                     <video id="r-video" playsinline crossorigin="anonymous" style="cursor:pointer"
+                           on:pointerdown=on_video_pointerdown
+                           on:pointerup=on_video_pointerup
                            on:click=on_video_click
                            on:play=on_play on:pause=on_pause on:timeupdate=on_timeupdate
-                           on:loadedmetadata=on_loadedmetadata on:canplay=on_canplay
+                           on:loadedmetadata=on_loadedmetadata on:durationchange=on_durationchange
+                           on:canplay=on_canplay
                            on:error=on_error></video>
                     <canvas id="r-dm-canvas"></canvas>
+                    <Show when=move || ctx.controls_locked.get()>
+                        <button type="button" id="r-unlock-btn"
+                                class="stage-lock-btn"
+                                class:visible=move || ctx.lock_hint_visible.get()
+                                title=move || lang.get().pick("解锁屏幕", "Unlock controls")
+                                on:pointerdown=move |ev| ev.stop_propagation()
+                                on:pointerup=move |ev| ev.stop_propagation()
+                                on:click=move |ev| {
+                                    ev.stop_propagation();
+                                    ctx.set_controls_locked(false, lang.get_untracked());
+                                }>
+                            {icon("unlock", true)}
+                            <span>{move || lang.get().pick("已锁定", "Locked")}</span>
+                        </button>
+                    </Show>
                     <Show when=move || ctx.current_media.get().is_some() && !ctx.media_ready.get()>
                         <div class="stage-loading">
                             <span class="stage-spinner"></span>

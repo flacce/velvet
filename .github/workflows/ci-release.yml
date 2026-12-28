@@ -8,6 +8,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 permissions:
   contents: write
 
@@ -22,14 +26,9 @@ jobs:
       - name: Install ffmpeg for remux tests
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: "27"
-          allow-alpha: true
-
       - name: Check WebUI JS syntax
         run: |
+          node --version
           for f in crates/velvet-webui/assets/js/*.js crates/velvet-frontend/media_bridge.js; do
             node --check "$f"
           done
@@ -41,6 +40,9 @@ jobs:
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          shared-key: check
 
       - name: Run workspace tests
         run: cargo test --workspace
@@ -48,10 +50,69 @@ jobs:
       - name: Run clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-  release:
-    name: Build & Publish Release (${{ matrix.target }})
+  build-frontend:
+    name: Build WASM Frontend
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Nightly Rust
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Trunk & tools
+        id: trunk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/bin/trunk
+            ~/.cache/trunk
+          key: trunk-0.22.3-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install Trunk
+        if: steps.trunk-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          TRUNK_VER="0.22.3"
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VER}/trunk-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "$HOME/.local/bin" trunk
+
+      - name: Add Trunk to PATH
+        run: |
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/trunk" --version
+
+      - name: Cache Cargo artifacts (frontend workspace)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/velvet-frontend
+          cache-on-failure: true
+          shared-key: frontend-wasm
+
+      - name: Build Leptos WASM frontend
+        shell: bash
+        run: |
+          (cd crates/velvet-frontend && trunk build --release)
+          ls -lh crates/velvet-frontend/dist/
+
+      - name: Upload frontend dist artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          retention-days: 1
+          path: |
+            crates/velvet-frontend/dist/index.html
+            crates/velvet-frontend/dist/media_bridge.js
+            crates/velvet-frontend/dist/velvet-frontend-*.js
+            crates/velvet-frontend/dist/velvet-frontend-*.wasm
+
+  release:
+    name: Build Release (${{ matrix.target }})
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: build-frontend
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -60,30 +121,19 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             bin_ext: ""
-            archive: tar.gz
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Install Nightly Rust
-        uses: dtolnay/rust-toolchain@nightly
+      - name: Download frontend dist artifact
+        uses: actions/download-artifact@v7
         with:
-          targets: ${{ matrix.target }}, wasm32-unknown-unknown
+          name: frontend-dist
+          path: crates/velvet-frontend/dist
 
-      - name: Install Trunk
+      - name: Embed WASM assets into velvet-webui
         shell: bash
         run: |
-          TRUNK_VER="0.22.3"
-          curl -fsSL "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VER}/trunk-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C /usr/local/bin trunk
-          trunk --version
-
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
-
-      - name: Build Leptos WASM frontend & embed into velvet-webui
-        shell: bash
-        run: |
-          (cd crates/velvet-frontend && trunk build --release)
           rm -f crates/velvet-webui/assets/*.wasm crates/velvet-webui/assets/velvet-frontend-*.js
           cp crates/velvet-frontend/dist/index.html crates/velvet-webui/assets/index.html
           cp crates/velvet-frontend/dist/media_bridge.js crates/velvet-webui/assets/media_bridge.js
@@ -91,24 +141,38 @@ jobs:
           cp crates/velvet-frontend/dist/velvet-frontend-*.wasm crates/velvet-webui/assets/
           ls -lh crates/velvet-webui/assets/
 
+      - name: Install Nightly Rust
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          shared-key: release-${{ matrix.target }}
+
       - name: Build release binary
-        run: cargo build --release --bin velvet --target ${{ matrix.target }}
+        shell: bash
+        env:
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          if [ "$IS_TAG" = "true" ]; then
+            cargo build --release --bin velvet
+          else
+            CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4 cargo build --release --bin velvet
+          fi
 
       - name: Prepare release binary
         id: meta
         shell: bash
         run: |
           VER="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
-          SHORT_SHA="$(git rev-parse --short HEAD)"
-          DATE="$(date -u +'%Y-%m-%d')"
           BIN="velvet-v${VER}-${{ matrix.target }}${{ matrix.bin_ext }}"
           mkdir -p dist
-          cp "target/${{ matrix.target }}/release/velvet${{ matrix.bin_ext }}" "dist/${BIN}"
+          cp "target/release/velvet${{ matrix.bin_ext }}" "dist/${BIN}"
           chmod +x "dist/${BIN}"
           (cd dist && sha256sum "${BIN}" > "${BIN}.sha256")
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "bin=${BIN}" >> "$GITHUB_OUTPUT"
-          echo "title=v${VER} · ${DATE} (${SHORT_SHA})" >> "$GITHUB_OUTPUT"
           ls -lh dist/
 
       - name: Upload build artifact
@@ -119,6 +183,33 @@ jobs:
             dist/${{ steps.meta.outputs.bin }}
             dist/${{ steps.meta.outputs.bin }}.sha256
 
+  publish:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: [check, release]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: velvet-v*
+          merge-multiple: true
+          path: dist
+
+      - name: Compute release metadata
+        id: meta
+        shell: bash
+        run: |
+          VER="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          DATE="$(date -u +'%Y-%m-%d')"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "title=v${VER} · ${DATE} (${SHORT_SHA})" >> "$GITHUB_OUTPUT"
+          ls -lh dist/
+
       - name: Upload release assets
         uses: softprops/action-gh-release@v3
         with:
@@ -127,6 +218,4 @@ jobs:
           prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
           generate_release_notes: true
           body_path: CHANGELOG.md
-          files: |
-            dist/${{ steps.meta.outputs.bin }}
-            dist/${{ steps.meta.outputs.bin }}.sha256
+          files: dist/*
