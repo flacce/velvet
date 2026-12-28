@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use uuid::Uuid;
 use velvet_common::dto::{AddPlaylistItemRequest, ResolveMediaRequest};
-use velvet_common::models::{MediaKind, ProviderConfig, ProviderEntry, ProviderKind};
+use velvet_common::models::{MediaKind, PlaylistItem, ProviderConfig, ProviderEntry, ProviderKind};
 use velvet_common::ws::WsClientMsg;
 
 use crate::api;
@@ -15,10 +15,93 @@ use crate::storage::format_time;
 use super::bili_feed::BiliFeedPanel;
 use super::state::RoomCtx;
 
+fn extract_bvid_key(source: &str) -> Option<String> {
+    let idx = source.find("BV")?;
+    let tail = &source[idx..];
+    let len = tail.chars().take_while(|c| c.is_ascii_alphanumeric()).count();
+    if len >= 10 {
+        Some(tail[..len].to_string())
+    } else {
+        None
+    }
+}
+
+fn playlist_group_info(item: &PlaylistItem) -> Option<(String, String)> {
+    match item.media.provider_kind {
+        ProviderKind::Bilibili => {
+            let bvid = extract_bvid_key(&item.media.source)?;
+            Some((format!("bili:{bvid}"), bvid))
+        }
+        ProviderKind::Alist | ProviderKind::Local | ProviderKind::Webdav | ProviderKind::Emby | ProviderKind::Jellyfin => {
+            let src = item.media.source.trim().trim_end_matches('/');
+            let slash = src.rfind('/')?;
+            if slash == 0 {
+                return None;
+            }
+            let dir = &src[..slash];
+            let folder = dir.rsplit('/').next().unwrap_or(dir).trim();
+            if folder.is_empty() {
+                return None;
+            }
+            Some((
+                format!("{}:{dir}", item.media.provider_kind.as_str()),
+                folder.to_string(),
+            ))
+        }
+        ProviderKind::Direct => None,
+    }
+}
+
+enum PlaylistEntry {
+    Single(PlaylistItem),
+    Group {
+        key: String,
+        label: String,
+        items: Vec<PlaylistItem>,
+    },
+}
+
+fn group_playlist_items(items: Vec<PlaylistItem>) -> Vec<PlaylistEntry> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for it in &items {
+        if let Some((key, _)) = playlist_group_info(it) {
+            *counts.entry(key).or_insert(0) += 1;
+        }
+    }
+
+    let mut result: Vec<PlaylistEntry> = Vec::new();
+    let mut group_pos: BTreeMap<String, usize> = BTreeMap::new();
+
+    for it in items {
+        if let Some((key, label)) = playlist_group_info(&it)
+            && counts.get(&key).copied().unwrap_or(0) >= 2
+        {
+            if let Some(&idx) = group_pos.get(&key) {
+                if let PlaylistEntry::Group { items: g_items, .. } = &mut result[idx] {
+                    g_items.push(it);
+                }
+            } else {
+                let idx = result.len();
+                group_pos.insert(key.clone(), idx);
+                result.push(PlaylistEntry::Group {
+                    key,
+                    label,
+                    items: vec![it],
+                });
+            }
+        } else {
+            result.push(PlaylistEntry::Single(it));
+        }
+    }
+
+    result
+}
+
 #[component]
 pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
     let lang = use_lang();
     let chat_input = RwSignal::new(String::new());
+    let expanded_groups = RwSignal::new(BTreeSet::<String>::new());
 
     let submit_chat = move |ev: leptos::ev::SubmitEvent| {
         ev.prevent_default();
@@ -45,9 +128,10 @@ pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
                         on:click=move |_| ctx.active_tab.set("members")>
                     {move || {
                         let count = ctx.members.get().len();
+                        let has_members = count > 0;
                         let label = lang.get().pick("成员", "Members");
                         view! {
-                            <span class="dot sm" class:on=count > 0 class:off=count == 0 style="margin-right:4px"></span>
+                            <span class="dot sm" class:on=has_members class:off=!has_members style="margin-right:4px"></span>
                             {format!("{label} ({count})")}
                         }
                     }}
@@ -81,46 +165,118 @@ pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
                     <Show when=move || ctx.playlist.get().is_empty()>
                         <li class="hint">{move || lang.get().pick("播放列表为空", "Playlist is empty")}</li>
                     </Show>
-                    <For
-                        each=move || ctx.playlist.get()
-                        key=|it| it.id
-                        children=move |it| {
-                            let item_id = it.id;
-                            let media_id = it.media.id;
-                            let title = it.media.title.clone();
-                            let dur = it.media.duration_secs;
-                            let is_cur = move || ctx.current_media.get().is_some_and(|m| m.id == media_id);
-                            view! {
-                                <li class="click" class:active=is_cur on:click=move |_| {
-                                    ctx.send_ws(&WsClientMsg::SetMedia {
-                                        playlist_item_id: Some(item_id),
-                                        media: None,
-                                    });
-                                }>
-                                    {move || if is_cur() { icon("play", true).into_any() } else { icon("video", true).into_any() }}
-                                    <span class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-                                        {title.clone()}
-                                        {dur.map(|d| view! { <small class="hint">{format!(" {}", format_time(d))}</small> })}
-                                    </span>
-                                    <button type="button" class="btn icon-btn ghost danger"
-                                            title=move || lang.get().pick("删除", "Delete")
-                                            on:click=move |ev| {
-                                                ev.stop_propagation();
-                                                let rid = ctx.room_id.get_untracked();
-                                                let iid = item_id.to_string();
-                                                spawn_local(async move {
-                                                    match api::remove_playlist_item(&rid, &iid).await {
-                                                        Ok(()) => ctx.playlist.update(|p| p.retain(|x| x.id != item_id)),
-                                                        Err(e) => ctx.toast.run((e, true)),
-                                                    }
-                                                });
-                                            }>
-                                        {icon("close", true)}
-                                    </button>
-                                </li>
+                    {move || {
+                        let groups = group_playlist_items(ctx.playlist.get());
+                        groups.into_iter().map(|entry| match entry {
+                            PlaylistEntry::Single(it) => {
+                                let item_id = it.id;
+                                let media_id = it.media.id;
+                                let title = it.media.title.clone();
+                                let dur = it.media.duration_secs;
+                                let is_cur = move || ctx.current_media.get().is_some_and(|m| m.id == media_id);
+                                view! {
+                                    <li class="click" class:active=is_cur on:click=move |_| {
+                                        ctx.send_ws(&WsClientMsg::SetMedia {
+                                            playlist_item_id: Some(item_id),
+                                            media: None,
+                                        });
+                                    }>
+                                        {move || if is_cur() { icon("play", true).into_any() } else { icon("video", true).into_any() }}
+                                        <span class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                                            {title.clone()}
+                                            {dur.map(|d| view! { <small class="hint">{format!(" {}", format_time(d))}</small> })}
+                                        </span>
+                                        <button type="button" class="btn icon-btn ghost danger"
+                                                title=move || lang.get().pick("删除", "Delete")
+                                                on:click=move |ev| {
+                                                    ev.stop_propagation();
+                                                    let rid = ctx.room_id.get_untracked();
+                                                    let iid = item_id.to_string();
+                                                    spawn_local(async move {
+                                                        match api::remove_playlist_item(&rid, &iid).await {
+                                                            Ok(()) => ctx.playlist.update(|p| p.retain(|x| x.id != item_id)),
+                                                            Err(e) => ctx.toast.run((e, true)),
+                                                        }
+                                                    });
+                                                }>
+                                            {icon("close", true)}
+                                        </button>
+                                    </li>
+                                }.into_any()
                             }
-                        }
-                    />
+                            PlaylistEntry::Group { key, label, items } => {
+                                let count = items.len();
+                                let group_key_click = key.clone();
+                                let group_key_open = key.clone();
+                                let media_ids: Vec<Uuid> = items.iter().map(|i| i.media.id).collect();
+                                let has_active = move || {
+                                    ctx.current_media
+                                        .get()
+                                        .is_some_and(|m| media_ids.contains(&m.id))
+                                };
+                                let has_active_badge = has_active.clone();
+                                let is_open = move || expanded_groups.get().contains(&group_key_open);
+                                let is_open_list = is_open.clone();
+                                let children = items.into_iter().map(|it| {
+                                    let item_id = it.id;
+                                    let media_id = it.media.id;
+                                    let title = it.media.title.clone();
+                                    let dur = it.media.duration_secs;
+                                    let is_cur = move || ctx.current_media.get().is_some_and(|m| m.id == media_id);
+                                    view! {
+                                        <li class="click playlist-subitem" class:active=is_cur on:click=move |_| {
+                                            ctx.send_ws(&WsClientMsg::SetMedia {
+                                                playlist_item_id: Some(item_id),
+                                                media: None,
+                                            });
+                                        }>
+                                            {move || if is_cur() { icon("play", true).into_any() } else { icon("video", true).into_any() }}
+                                            <span class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                                                {title.clone()}
+                                                {dur.map(|d| view! { <small class="hint">{format!(" {}", format_time(d))}</small> })}
+                                            </span>
+                                            <button type="button" class="btn icon-btn ghost danger"
+                                                    title=move || lang.get().pick("删除", "Delete")
+                                                    on:click=move |ev| {
+                                                        ev.stop_propagation();
+                                                        let rid = ctx.room_id.get_untracked();
+                                                        let iid = item_id.to_string();
+                                                        spawn_local(async move {
+                                                            match api::remove_playlist_item(&rid, &iid).await {
+                                                                Ok(()) => ctx.playlist.update(|p| p.retain(|x| x.id != item_id)),
+                                                                Err(e) => ctx.toast.run((e, true)),
+                                                            }
+                                                        });
+                                                    }>
+                                                {icon("close", true)}
+                                            </button>
+                                        </li>
+                                    }
+                                }).collect_view();
+                                view! {
+                                    <li class="playlist-group">
+                                        <div class="playlist-group-head click"
+                                             class:active=has_active
+                                             on:click=move |_| {
+                                                 expanded_groups.update(|set| {
+                                                     if !set.remove(&group_key_click) {
+                                                         set.insert(group_key_click.clone());
+                                                     }
+                                                 });
+                                             }>
+                                            <span class="playlist-chevron">{move || if is_open() { "▾" } else { "▸" }}</span>
+                                            {icon("folder", true)}
+                                            <span class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{label}</span>
+                                            <span class="badge" class:ok=has_active_badge>{count}</span>
+                                        </div>
+                                        <ul class="list playlist-group-items" hidden=move || !is_open_list()>
+                                            {children}
+                                        </ul>
+                                    </li>
+                                }.into_any()
+                            }
+                        }).collect_view()
+                    }}
                 </ul>
             </div>
 
