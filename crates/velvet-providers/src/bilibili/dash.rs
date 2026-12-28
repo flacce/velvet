@@ -169,6 +169,7 @@ pub fn rewrite_bili_cdn_url(urls: &[String], cdn_id: &str) -> String {
 pub struct BiliDashStreamInfo {
     pub id: u32,
     pub url: String,
+    pub fallback_urls: Vec<String>,
     pub mime_type: String,
     pub codecs: String,
     pub bandwidth: u32,
@@ -177,6 +178,30 @@ pub struct BiliDashStreamInfo {
     pub frame_rate: Option<String>,
     pub init_range: Option<String>,
     pub index_range: Option<String>,
+}
+
+/// Builds deduplicated fallback URLs for a Bilibili DASH stream (raw candidates + ali/cos mirrors).
+pub fn build_bili_fallback_urls(primary: &str, candidates: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut push_unique = |u: String| {
+        if !u.is_empty() && u != primary && !out.contains(&u) {
+            out.push(u);
+        }
+    };
+    for c in candidates {
+        if !c.is_empty() && c.contains("/upgcxcode/") {
+            for host in ["upos-sz-mirrorali.bilivideo.com", "upos-sz-mirrorcos.bilivideo.com"] {
+                if let Some(rewritten) = rewrite_url_host(c, host) {
+                    push_unique(rewritten);
+                }
+            }
+            push_unique(c.clone());
+        }
+    }
+    for c in candidates {
+        push_unique(c.clone());
+    }
+    out
 }
 
 /// Resolved Bilibili DASH playback bundle.
@@ -445,6 +470,7 @@ mod tests {
             video: BiliDashStreamInfo {
                 id: 80,
                 url: "https://example.com/v?a=1&b=2".to_string(),
+                fallback_urls: Vec::new(),
                 mime_type: "video/mp4".to_string(),
                 codecs: "avc1.640028".to_string(),
                 bandwidth: 1500000,
@@ -457,6 +483,7 @@ mod tests {
             audio: Some(BiliDashStreamInfo {
                 id: 30280,
                 url: "https://example.com/a?x=1&y=2".to_string(),
+                fallback_urls: Vec::new(),
                 mime_type: "audio/mp4".to_string(),
                 codecs: "mp4a.40.2".to_string(),
                 bandwidth: 128000,

@@ -85,6 +85,8 @@ pub async fn resolve_media(
             .await?
         {
             BiliResolveOutput::Dash(dash) => {
+                let mut video_urls = vec![dash.video.url.clone()];
+                video_urls.extend(dash.video.fallback_urls.iter().cloned());
                 let video_tok = Uuid::new_v4().to_string();
                 let video_proxy = format!("/api/media/segment/{video_tok}");
                 state
@@ -92,13 +94,15 @@ pub async fn resolve_media(
                     .insert(
                         video_tok,
                         CachedSegmentTarget {
-                            url: dash.video.url.clone(),
+                            urls: video_urls,
                             headers: dash.headers.clone(),
                         },
                     )
                     .await;
 
                 let audio_proxy = if let Some(ref audio) = dash.audio {
+                    let mut audio_urls = vec![audio.url.clone()];
+                    audio_urls.extend(audio.fallback_urls.iter().cloned());
                     let audio_tok = Uuid::new_v4().to_string();
                     let url = format!("/api/media/segment/{audio_tok}");
                     state
@@ -106,7 +110,7 @@ pub async fn resolve_media(
                         .insert(
                             audio_tok,
                             CachedSegmentTarget {
-                                url: audio.url.clone(),
+                                urls: audio_urls,
                                 headers: dash.headers.clone(),
                             },
                         )
@@ -234,7 +238,31 @@ pub async fn segment_media(
         .await
         .ok_or_else(|| AppError::NotFound("分片令牌已过期或不存在，请重新解析影片".into()))?;
     let fwd_headers = to_header_map(&target.headers);
-    Ok(proxy_http_stream(&state.http_client, &target.url, &fwd_headers, &req_headers).await)
+    let mut last_resp: Option<Response> = None;
+    for url in &target.urls {
+        let resp = proxy_http_stream(&state.http_client, url, &fwd_headers, &req_headers).await;
+        let status = resp.status();
+        if status.is_success() || status == StatusCode::PARTIAL_CONTENT {
+            return Ok(resp);
+        }
+        let retryable = matches!(
+            status,
+            StatusCode::FORBIDDEN
+                | StatusCode::NOT_FOUND
+                | StatusCode::BAD_GATEWAY
+                | StatusCode::SERVICE_UNAVAILABLE
+                | StatusCode::GATEWAY_TIMEOUT
+        );
+        last_resp = Some(resp);
+        if !retryable {
+            break;
+        }
+    }
+    Ok(last_resp.unwrap_or_else(|| {
+        let mut r = Response::new(Body::from("no upstream segment candidates"));
+        *r.status_mut() = StatusCode::BAD_GATEWAY;
+        r
+    }))
 }
 
 pub async fn stream_media(

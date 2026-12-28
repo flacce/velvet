@@ -13,7 +13,8 @@ use crate::bili_wbi::{current_unix_secs, sign_wbi_query};
 
 use super::dash::{
     BILI_CDNS, BiliDashData, BiliDashResolved, BiliDashStreamInfo, bili_cdn_options,
-    pick_preferred_dash_stream, rewrite_bili_cdn_url, stream_candidate_urls,
+    build_bili_fallback_urls, pick_preferred_dash_stream, rewrite_bili_cdn_url,
+    stream_candidate_urls,
 };
 use super::{BiliApiResponse, BiliVideoId, BilibiliProvider, parse_bilibili_id, parse_bilibili_page};
 
@@ -490,9 +491,11 @@ impl BilibiliProvider {
                     .map(|a_stream| {
                         let a_candidates = stream_candidate_urls(a_stream);
                         let a_url = rewrite_bili_cdn_url(&a_candidates, selected_cdn);
+                        let a_fallbacks = build_bili_fallback_urls(&a_url, &a_candidates);
                         BiliDashStreamInfo {
                             id: a_stream.id,
                             url: a_url,
+                            fallback_urls: a_fallbacks,
                             mime_type: if a_stream.mime_type.is_empty() {
                                 "audio/mp4".to_string()
                             } else {
@@ -518,9 +521,11 @@ impl BilibiliProvider {
                         }
                     });
 
+                let v_fallbacks = build_bili_fallback_urls(&v_url, &v_candidates);
                 let v_info = BiliDashStreamInfo {
                     id: v_stream.id,
                     url: v_url,
+                    fallback_urls: v_fallbacks,
                     mime_type: if v_stream.mime_type.is_empty() {
                         "video/mp4".to_string()
                     } else {

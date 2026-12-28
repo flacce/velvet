@@ -71,7 +71,7 @@ impl RateLimiter {
 /// Cached upstream segment target for proxied DASH streams.
 #[derive(Debug, Clone)]
 pub struct CachedSegmentTarget {
-    pub url: String,
+    pub urls: Vec<String>,
     pub headers: BTreeMap<String, String>,
 }
 
