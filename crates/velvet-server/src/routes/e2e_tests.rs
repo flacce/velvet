@@ -372,25 +372,28 @@ async fn e2e_auth_rate_limit_returns_429() {
 
 #[tokio::test]
 async fn e2e_sse_fallback_and_post_events() {
-    let srv = TestServer::spawn(false).await;
+    let srv = TestServer::spawn(true).await;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .build()
         .expect("build http client");
 
-    let login: Value = client
-        .post(srv.url("/api/auth/login"))
+    let reg: Value = client
+        .post(srv.url("/api/auth/register"))
         .json(&json!({
-            "username": "root",
-            "password": "secret-password"
+            "username": "sse_user",
+            "password": "secret-password",
+            "nickname": "SSE User"
         }))
         .send()
         .await
-        .expect("login")
+        .expect("register")
+        .error_for_status()
+        .expect("register status")
         .json()
         .await
-        .expect("login json");
-    let token = login["token"].as_str().expect("jwt token").to_string();
+        .expect("register json");
+    let token = reg["token"].as_str().expect("jwt token").to_string();
 
     let room: Value = client
         .post(srv.url("/api/rooms"))
