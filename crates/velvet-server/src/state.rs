@@ -154,7 +154,7 @@ impl AppState {
             .lock()
             .map(|map| map.values().cloned().collect())
             .unwrap_or_default();
-        list.sort_by(|a, b| b.connected_at.cmp(&a.connected_at));
+        list.sort_by_key(|s| std::cmp::Reverse(s.connected_at));
         list
     }
 

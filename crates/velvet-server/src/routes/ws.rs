@@ -165,12 +165,14 @@ pub async fn ws_room_handler(
             socket,
             state,
             channel,
-            room_key,
-            room_id,
-            room_name,
-            claims.sub,
-            claims.username,
-            client_ip,
+            WsJoinContext {
+                room_key,
+                room_id,
+                room_name,
+                user_id: claims.sub,
+                username: claims.username,
+                client_ip,
+            },
         )
         .await;
     }))
@@ -331,17 +333,29 @@ pub async fn post_room_event(
     Ok(Json(replies))
 }
 
-async fn drive_room_ws(
-    mut socket: WebSocket,
-    state: AppState,
-    channel: Arc<RoomChannel>,
+struct WsJoinContext {
     room_key: String,
     room_id: Uuid,
     room_name: String,
     user_id: Uuid,
     username: String,
     client_ip: String,
+}
+
+async fn drive_room_ws(
+    mut socket: WebSocket,
+    state: AppState,
+    channel: Arc<RoomChannel>,
+    ctx: WsJoinContext,
 ) {
+    let WsJoinContext {
+        room_key,
+        room_id,
+        room_name,
+        user_id,
+        username,
+        client_ip,
+    } = ctx;
     let outcome = match channel.join(Some(user_id), username.clone()) {
         Ok(o) => o,
         Err(err_msg) => {
