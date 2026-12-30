@@ -385,7 +385,11 @@ pub async fn admin_update_settings(
             .await?;
         state.resolve_cache.invalidate_all();
     } else if let Some(pid) = req.default_bili_provider_id {
-        let p = state.storage.get_provider(pid).await?;
+        let p = state
+            .storage
+            .get_provider(pid)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Provider not found".into()))?;
         if p.kind != ProviderKind::Bilibili {
             return Err(AppError::Validation("Selected provider is not a Bilibili account".into()).into());
         }

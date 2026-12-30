@@ -527,11 +527,9 @@ pub fn UsersModal(
                             let uid = u.id;
                             let is_u_admin = u.role == UserRole::Admin;
                             let uname = u.username.clone();
-                            let nick = u.nickname.clone();
-                            let display = if !nick.is_empty() && nick != uname {
-                                format!("{nick} ({uname})")
-                            } else {
-                                uname
+                            let display = match u.nickname.as_deref().filter(|s| !s.is_empty() && *s != uname) {
+                                Some(nick) => format!("{nick} ({uname})"),
+                                None => uname,
                             };
                             let role_str = if is_u_admin {
                                 lang.get().pick("管理员", "Admin")
