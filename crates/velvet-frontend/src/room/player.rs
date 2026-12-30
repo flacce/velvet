@@ -229,23 +229,26 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
             </div>
             <div class="dock-row">
                 <div class="dock-group">
-                    <button class="dock-btn" type="button"
+                    <button class="dock-btn ep-btn" type="button"
                             prop:disabled=move || !has_prev()
                             on:click=move |_| {
                                 ctx.switch_episode(-1, lang.get_untracked(), true);
                             }
+                            aria-label=move || lang.get().pick("上一集", "Previous Episode")
                             title=move || lang.get().pick("上一集", "Previous Episode")>
                         {icon("prev", true)}
                     </button>
                     <button class="dock-btn" type="button" on:click=toggle_play
+                            aria-label=move || lang.get().pick("播放 / 暂停", "Play / Pause")
                             title=move || lang.get().pick("播放 / 暂停", "Play / Pause")>
                         {move || if ctx.playing.get() { icon("pause", true).into_any() } else { icon("play", true).into_any() }}
                     </button>
-                    <button class="dock-btn" type="button"
+                    <button class="dock-btn ep-btn" type="button"
                             prop:disabled=move || !has_next()
                             on:click=move |_| {
                                 ctx.switch_episode(1, lang.get_untracked(), true);
                             }
+                            aria-label=move || lang.get().pick("下一集", "Next Episode")
                             title=move || lang.get().pick("下一集", "Next Episode")>
                         {icon("next", true)}
                     </button>
@@ -322,20 +325,10 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
                         {icon("theater", true)}
                     </button>
                     <button class="dock-btn" type="button"
-                            title=move || lang.get().pick("全屏", "Fullscreen")
+                            aria-label=move || if ctx.web_fullscreen.get() { lang.get().pick("退出全屏", "Exit Fullscreen") } else { lang.get().pick("全屏", "Fullscreen") }
+                            title=move || if ctx.web_fullscreen.get() { lang.get().pick("退出全屏", "Exit Fullscreen") } else { lang.get().pick("全屏", "Fullscreen") }
                             on:click=move |_| {
-                                let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return; };
-                                if doc.fullscreen_element().is_some() {
-                                    doc.exit_fullscreen();
-                                } else if let Some(stage) = doc.get_element_by_id("r-stage") {
-                                    if stage.request_fullscreen().is_err()
-                                        && let Some(v) = video_el()
-                                        && let Ok(func) = js_sys::Reflect::get(&v, &"webkitEnterFullscreen".into())
-                                        && let Some(f) = func.dyn_ref::<js_sys::Function>()
-                                    {
-                                        let _ = f.call0(&v);
-                                    }
-                                }
+                                ctx.toggle_fullscreen();
                             }>
                         {icon("fullscreen", true)}
                     </button>

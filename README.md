@@ -1,4 +1,4 @@
-# Velvet · 绒幕
+# Velvet
 
 Lightweight, single-binary private synchronized watch-together cinema built in Nightly Rust (`edition = "2024"`, `rustc 1.103.0-nightly`) with SQLite WAL persistence, embedded pre-compressed WebUI assets, native Bilibili WBI/danmaku integration, and on-demand FFmpeg remuxing.
 
@@ -40,7 +40,7 @@ velvet [serve] [OPTIONS]
 | `--admin-user` | `VELVET_ADMIN_USER` | `root` | Initial admin username seeded on an empty DB |
 | `--admin-password` | `VELVET_ADMIN_PASSWORD` | *(random)* | Initial admin password (auto-generated & logged if unset on empty DB) |
 | `--jwt-secret` | `VELVET_JWT_SECRET` | *(persisted)* | HS256 JWT secret (generated and stored in `app_meta` if omitted) |
-| `--allow-registration` | `VELVET_ALLOW_REGISTRATION` | `false` | Allow public registration via `/api/auth/register` (toggleable at runtime in **账号管理**) |
+| `--allow-registration` | `VELVET_ALLOW_REGISTRATION` | `false` | Allow public registration via `/api/auth/register` (toggleable at runtime in **Account Management**) |
 | *(env only)* | `VELVET_CORS_ORIGINS` | *(same-origin)* | Allowed CORS origins: empty/unset for same-origin, `*` for any, or comma-separated origin list |
 
 Reset or create an admin/user account via the `admin` subcommand:
@@ -51,10 +51,10 @@ velvet admin --db velvet.db --user root --password "new-secret"
 
 ### Multi-Account & Private Cinema Access
 
-- **Public registration**: **Disabled by default** (`--allow-registration false`). Administrators can toggle it live at any time inside **账号管理** (`GET/PUT /api/admin/settings`, persisted in SQLite `app_meta`).
+- **Public registration**: **Disabled by default** (`--allow-registration false`). Administrators can toggle it live at any time inside **Account Management** (`GET/PUT /api/admin/settings`, persisted in SQLite `app_meta`).
 - **Auth rate limiting**: `/api/auth/login` and `/api/auth/register` enforce an in-memory per-IP sliding window (`20 req / 60s`, returning HTTP `429` with `RATE_LIMITED`). Client IP resolves from `X-Forwarded-For`, `X-Real-IP`, or socket `ConnectInfo`.
 - **Self-service password change**: Logged-in users can click their username in the top bar to change their password (`POST /api/auth/password`).
-- **Admin account management**: Administrators see **账号管理** in the top bar to list, create, ban/unban, promote/demote, reset passwords, and delete accounts (`GET/POST /api/admin/users`, `PUT/DELETE /api/admin/users/{id}`). The last active administrator cannot be deleted, banned, or demoted.
+- **Admin account management**: Administrators see **Account Management** in the top bar to list, create, ban/unban, promote/demote, reset passwords, and delete accounts (`GET/POST /api/admin/users`, `PUT/DELETE /api/admin/users/{id}`). The last active administrator cannot be deleted, banned, or demoted.
 
 ### Reverse Proxy / CDN & WebSocket Fallback
 
@@ -81,17 +81,17 @@ On Tencent EdgeOne / Cloudflare, enable **WebSocket** in the domain settings for
 
 ## Media Providers & Accounts
 
-The **片源管理** modal is organized into 3 dedicated tabs: **`哔哩哔哩账号`** | **`OpenList / AList`** | **`本地目录`**. The in-room **添加影片** picker is split into 4 focused tabs: **`哔哩哔哩`** | **`OpenList / AList`** | **`本地片库`** | **`视频直链`**.
+The **Media Providers** modal is organized into 3 dedicated tabs: **`Bilibili Accounts`** | **`OpenList / AList`** | **`Local Directory`**. The in-room **Add Media** picker is split into 4 focused tabs: **`Bilibili`** | **`OpenList / AList`** | **`Local Library`** | **`Direct URL`**.
 
 1. **`bilibili`**:
    - **Offline QR login** and **Cookie / PiliPlus JSON import** (supports single- or multi-account PiliPlus JSON auto-import).
    - Caches `buvid3`/`buvid4` (`/x/frontend/finger/spi`) and signs `/x/player/wbi/playurl` (`fnval=4048&fourk=1`) requests with WBI `w_rid`/`wts` keys from `/x/web-interface/nav`.
    - **DASH multi-quality & PiliPlus-style manual CDN selection**: Serves pure-Rust MPEG-DASH MPDs via `/api/media/mpd/{token}` and proxies segments via `/api/media/segment/{token}` backed by `moka` caches. Prefers H.264 (`avc1`) over HEVC/AV1 for broad hardware decoding; exposes live quality (`#r-quality`) and CDN node (`#r-cdn`) selectors in the room status bar (persisted in `localStorage`) with automatic `os=mcdn` / PCDN avoidance.
    - **Recommended feed & Watch history** (`GET /api/providers/{id}/bilibili/rcmd`, `GET /api/providers/{id}/bilibili/history`) with **decoupled Feed / Playback accounts** (browse recommendations/history with one account, bind a VIP account to `MediaItem.provider_id` so all room viewers stream via the same server-side proxy without exposing cookies).
-   - **BSB SponsorBlock auto-skip** (`GET /api/media/sponsor` backed by `https://bsb.prts.cc/api/skipSegments`) with an in-player **跳广告 / Skip** toggle.
+   - **BSB SponsorBlock auto-skip** (`GET /api/media/sponsor` backed by `https://bsb.prts.cc/api/skipSegments`) with an in-player **Skip** toggle.
    - Automatically fetches and decodes native Bilibili XML danmaku (`comment.bilibili.com/{cid}.xml` / `dm/list.so`, plain/raw-deflate/zlib) via `GET /api/media/danmaku`.
    - Reports resolved quality label alongside live `<video>` pixel dimensions in the room status bar.
-2. **`alist`**: OpenList/AList API v3 client with single-step **登录并添加**, SHA-256 hash login fallback, optional 2FA OTP, direct token support, and `401` cache refresh.
+2. **`alist`**: OpenList/AList API v3 client with single-step **Login & Add**, SHA-256 hash login fallback, optional 2FA OTP, direct token support, and `401` cache refresh.
 3. **`local`**: Canonical path-traversal-safe local directory browser with sidecar `.vtt`/`.srt`/`.ass` subtitle discovery.
 4. **`direct`**: Direct HTTP(S) URL playback with remote `Range: bytes=0-4095` magic-bytes sniffing.
 
@@ -101,7 +101,7 @@ The **片源管理** modal is organized into 3 dedicated tabs: **`哔哩哔哩�
 - **Genuine Matroska (EBML)**: Remuxed on demand to fMP4 via `/api/media/remux` with optional `?seek=` and clean client-disconnect cancellation.
 - **Web Audio Enhancer**: Strictly lazy `AudioContext` (native hardware audio path at 100% gain with loudness off) that activates on demand for `0%–300%` `GainNode` boost plus optional `DynamicsCompressorNode` loudness/voice enhancer persisted in `localStorage`.
 - **Danmaku & Sync Performance**: Offscreen `<canvas>` sprite caching, `ResizeObserver`, sorted binary-search cursor, and pause-aware `rAF` suspension (`0%` CPU when paused), paired with NTP clock-offset estimation, host 5s heartbeats, smooth rate-nudge drift convergence, and **SQLite playback progress persistence** (`app_meta` key `room_playback:{room_id}`) so leaving/rejoining a room or restarting the server resumes where playback paused.
-- **Modern Cinema Player & Shortcuts**: Aurora Teal-Cyan (`#0ea5e9` / `#2dd4bf` on `#060a12`) theme with mobile `theme-color` and safe-area polish, custom auto-hiding glassmorphic control dock (3s idle hide while playing), **auto-next episode on video end** (honoring `auto_next`) with **Previous / Next Episode** dock buttons, mobile **single-tap to toggle dock / double-tap to play or pause**, **anti-mistouch screen lock** button (`#r-unlock-btn` floating pill), buffered scrub bar with hover time preview and safe `pointercancel` handling, speed selector (`0.5×–2×`), PiP, theater wide mode, danmaku-preserving fullscreen, collapsible Audio FX drawer, center HUD feedback, and full keyboard shortcuts (`Space/K`, `←/→/J/L`, `↑/↓`, `M`, `F`, `T`, `D`, `C`, `P`, `[ / ]`, `0–9`, `?`).
+- **Modern Cinema Player & Shortcuts**: Aurora Teal-Cyan (`#0ea5e9` / `#2dd4bf` on `#060a12`) theme with mobile `theme-color` and safe-area polish, custom auto-hiding glassmorphic control dock (3s idle hide while playing), **auto-next episode on video end** (honoring `auto_next`) with **Previous / Next Episode** dock buttons (disabled episode buttons hidden on narrow mobile viewports), **larger mobile touch targets** and **landscape short-screen layout**, **sidebar chat input scoped to the Chat tab**, **playlist multi-select batch delete** (with per-group select-all), **adaptive mobile danmaku font size / lane density**, mobile **single-tap to toggle dock / double-tap to play or pause**, **anti-mistouch screen lock** button (`#r-unlock-btn` floating pill), buffered scrub bar with hover time preview and safe `pointercancel` handling, speed selector (`0.5×–2×`), PiP, theater wide mode, **CSS web-fullscreen fallback** (preserving danmaku & custom controls on iOS Safari) with orientation-lock attempt, collapsible Audio FX drawer, center HUD feedback, and full keyboard shortcuts (`Space/K`, `←/→/J/L`, `↑/↓`, `M`, `F`, `T`, `D`, `C`, `P`, `[ / ]`, `0–9`, `?`).
 
 ## Build & Test
 

@@ -83,6 +83,7 @@ pub fn RoomView(
         muted: RwSignal::new(false),
         rate: RwSignal::new(1.0),
         theater: RwSignal::new(initial_theater),
+        web_fullscreen: RwSignal::new(false),
         engine_hint: RwSignal::new("native".to_string()),
         res_label: RwSignal::new(String::new()),
         hud_text: RwSignal::new(None),
@@ -205,12 +206,12 @@ pub fn RoomView(
                 ctx.wake_controls();
             }
             "f" | "F" => {
-                if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
-                    if doc.fullscreen_element().is_some() {
-                        doc.exit_fullscreen();
-                    } else if let Some(stage) = doc.get_element_by_id("r-stage") {
-                        let _ = stage.request_fullscreen();
-                    }
+                ctx.toggle_fullscreen();
+            }
+            "Escape" => {
+                if ctx.web_fullscreen.get_untracked() {
+                    ctx.web_fullscreen.set(false);
+                    state::unlock_screen_orientation();
                 }
             }
             "t" | "T" => {
@@ -228,6 +229,19 @@ pub fn RoomView(
         let _ = w.add_event_listener_with_callback("keydown", key_cb.as_ref().unchecked_ref());
     }
     let key_cb_store = StoredValue::new_local(Some(key_cb));
+
+    let fs_cb = Closure::<dyn FnMut()>::new(move || {
+        if let Some(doc) = web_sys::window().and_then(|w| w.document())
+            && doc.fullscreen_element().is_none()
+            && !ctx.web_fullscreen.get_untracked()
+        {
+            state::unlock_screen_orientation();
+        }
+    });
+    if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+        let _ = doc.add_event_listener_with_callback("fullscreenchange", fs_cb.as_ref().unchecked_ref());
+    }
+    let fs_cb_store = StoredValue::new_local(Some(fs_cb));
 
     on_cleanup(move || {
         if let Ok(h) = ping_handle {
@@ -250,6 +264,14 @@ pub fn RoomView(
                 let _ = w.remove_event_listener_with_callback("keydown", cb.as_ref().unchecked_ref());
             }
         });
+        fs_cb_store.update_value(|opt| {
+            if let Some(cb) = opt.take()
+                && let Some(doc) = web_sys::window().and_then(|w| w.document())
+            {
+                let _ = doc.remove_event_listener_with_callback("fullscreenchange", cb.as_ref().unchecked_ref());
+            }
+        });
+        state::unlock_screen_orientation();
         ctx.ws_disposed.set(true);
         clear_reconnect_timer(ctx);
         close_transports(ctx);
@@ -554,6 +576,7 @@ pub fn RoomView(
                 <div class="stage" id="r-stage" tabindex="0"
                      class:idle=move || ctx.controls_idle.get() || ctx.controls_locked.get()
                      class:locked=move || ctx.controls_locked.get()
+                     class:web-fs=move || ctx.web_fullscreen.get()
                      on:pointermove=move |ev| {
                          if ev.pointer_type() == "mouse" {
                              ctx.wake_controls();

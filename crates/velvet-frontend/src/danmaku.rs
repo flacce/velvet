@@ -18,10 +18,32 @@ use web_sys::{
 use crate::storage::{load_json_pref, save_json_pref};
 
 const PREFS_KEY: &str = "velvet_danmaku_prefs";
-const FONT: &str = r#"bold 20px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif"#;
-const MAX_ACTIVE: usize = 45;
-const LANE_HEIGHT: f64 = 28.0;
+const FONT_FAMILY: &str = r#""PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif"#;
+const BASE_FONT_SIZE: f64 = 20.0;
+const MIN_FONT_SIZE: f64 = 13.0;
 const MAX_SPRITES: usize = 256;
+
+fn font_string(size_px: f64) -> String {
+    format!("bold {}px {FONT_FAMILY}", size_px.round() as u32)
+}
+
+fn compute_layout(width: f64, height: f64) -> (f64, f64, usize) {
+    let w = if width > 0.0 { width } else { 640.0 };
+    let h = if height > 0.0 { height } else { 360.0 };
+    // Scale proportionally to stage height on small screens while capping at desktop size.
+    let by_height = (h / 18.0).floor();
+    let by_width = (w / 28.0).floor();
+    let font_size = by_height.min(by_width).clamp(MIN_FONT_SIZE, BASE_FONT_SIZE);
+    let lane_height = (font_size * 1.4).round().max(18.0);
+    let max_active = if w < 500.0 {
+        22
+    } else if w < 820.0 {
+        32
+    } else {
+        45
+    };
+    (font_size, lane_height, max_active)
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 struct DanmakuPrefs {
@@ -102,7 +124,7 @@ struct Sprite {
     height: f64,
 }
 
-fn create_sprite(text: &str, color: &str, dpr: f64) -> Option<Sprite> {
+fn create_sprite(text: &str, color: &str, dpr: f64, font_size: f64) -> Option<Sprite> {
     let doc = web_sys::window()?.document()?;
     let canvas = doc
         .create_element("canvas")
@@ -114,24 +136,26 @@ fn create_sprite(text: &str, color: &str, dpr: f64) -> Option<Sprite> {
         .ok()??
         .dyn_into::<CanvasRenderingContext2d>()
         .ok()?;
-    ctx.set_font(FONT);
-    let pad = 4.0;
+    let font = font_string(font_size);
+    ctx.set_font(&font);
+    let pad = (font_size * 0.2).round().max(3.0);
     let measured = ctx
         .measure_text(text)
         .map(|m| m.width())
         .unwrap_or(0.0);
     let logical_w = (measured.ceil() + pad * 2.0).max(1.0);
-    let logical_h = 28.0;
+    let logical_h = (font_size * 1.4).round().max(18.0);
     canvas.set_width((logical_w * dpr).round().max(1.0) as u32);
     canvas.set_height((logical_h * dpr).round().max(1.0) as u32);
     let _ = ctx.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0);
-    ctx.set_font(FONT);
+    ctx.set_font(&font);
     ctx.set_text_baseline("top");
-    ctx.set_line_width(3.0);
+    ctx.set_line_width((font_size * 0.15).clamp(2.0, 3.0));
     ctx.set_stroke_style_str("rgba(0,0,0,0.75)");
-    let _ = ctx.stroke_text(text, pad, 3.0);
+    let y_off = ((logical_h - font_size) * 0.5).round().max(1.0);
+    let _ = ctx.stroke_text(text, pad, y_off);
     ctx.set_fill_style_str(color);
-    let _ = ctx.fill_text(text, pad, 3.0);
+    let _ = ctx.fill_text(text, pad, y_off);
     Some(Sprite {
         canvas,
         width: logical_w,
@@ -163,6 +187,9 @@ struct DanmakuState {
     width: f64,
     height: f64,
     dpr: f64,
+    font_size: f64,
+    lane_height: f64,
+    max_active: usize,
     prefs: DanmakuPrefs,
     sprite_cache: HashMap<String, Sprite>,
     sprite_order: VecDeque<String>,
@@ -182,11 +209,15 @@ impl DanmakuState {
         let dpr = get_dpr();
         let pw = (w * dpr).round() as u32;
         let ph = (h * dpr).round() as u32;
-        if (dpr - self.dpr).abs() > f64::EPSILON {
+        let (font_size, lane_height, max_active) = compute_layout(w, h);
+        if (dpr - self.dpr).abs() > f64::EPSILON || (font_size - self.font_size).abs() > f64::EPSILON {
             self.dpr = dpr;
+            self.font_size = font_size;
             self.sprite_cache.clear();
             self.sprite_order.clear();
         }
+        self.lane_height = lane_height;
+        self.max_active = max_active;
         if pw > 0 && ph > 0 && (self.canvas.width() != pw || self.canvas.height() != ph) {
             self.canvas.set_width(pw);
             self.canvas.set_height(ph);
@@ -220,7 +251,7 @@ impl DanmakuState {
         {
             self.sprite_cache.remove(&oldest);
         }
-        let sprite = create_sprite(text, color, self.dpr)?;
+        let sprite = create_sprite(text, color, self.dpr, self.font_size)?;
         self.sprite_cache.insert(key.clone(), sprite.clone());
         self.sprite_order.push_back(key);
         Some(sprite)
@@ -230,11 +261,12 @@ impl DanmakuState {
         if !self.prefs.enabled {
             return;
         }
-        if !force && self.active.len() >= MAX_ACTIVE {
+        if !force && self.active.len() >= self.max_active {
             return;
         }
         let h = if self.height > 0.0 { self.height } else { 360.0 };
-        let lane_count = ((h * 0.8) / LANE_HEIGHT).floor().max(4.0) as usize;
+        let lane_height = self.lane_height.max(18.0);
+        let lane_count = ((h * 0.8) / lane_height).floor().max(4.0) as usize;
         if self.lanes.len() < lane_count {
             self.lanes.resize(lane_count, 0.0);
         }
@@ -308,6 +340,7 @@ impl DanmakuState {
         self.ctx.save();
         self.ctx.set_global_alpha(self.prefs.opacity);
         let clock_ms = self.clock_ms;
+        let lane_height = self.lane_height.max(18.0);
         let ctx = &self.ctx;
         self.active.retain(|d| {
             let p = (clock_ms - d.born) / d.dur;
@@ -320,7 +353,7 @@ impl DanmakuState {
                 DanmakuMode::Scroll => w - p * (w + sw),
                 DanmakuMode::Top | DanmakuMode::Bottom => (w - sw) / 2.0,
             };
-            let y = 10.0 + (d.lane as f64) * LANE_HEIGHT;
+            let y = 6.0 + (d.lane as f64) * lane_height;
             let _ = ctx.draw_image_with_html_canvas_element_and_dw_and_dh(
                 &d.sprite.canvas,
                 x,
@@ -424,6 +457,9 @@ pub fn init(canvas: &HtmlCanvasElement, video: &HtmlVideoElement) {
         width: 0.0,
         height: 0.0,
         dpr: get_dpr(),
+        font_size: BASE_FONT_SIZE,
+        lane_height: 28.0,
+        max_active: 45,
         prefs: load_prefs(),
         sprite_cache: HashMap::new(),
         sprite_order: VecDeque::new(),

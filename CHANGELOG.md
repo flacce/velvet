@@ -1,10 +1,12 @@
 # Changelog
 
-All notable changes to **Velvet · 绒幕** will be documented in this file.
+All notable changes to **Velvet** will be documented in this file.
 
 ## [Unreleased]
 
 ### Added
+- **Mobile web UX**: CSS web-fullscreen fallback (preserves danmaku and controls on iOS Safari) with orientation lock, landscape short-screen layout, adaptive danmaku sizing, larger dock touch targets, and chat input scoped to the Chat tab.
+- **Playlist batch delete**: Multi-select mode with item/group checkboxes, select-all, and sequential delete.
 - **WS auto-reconnect**: Exponential backoff (`1s → 2s → 4s → 8s → 15s max`) with stale-socket generation guards, unmount cleanup, and `RequestState` resync on reconnect.
 - **SponsorBlock scrub-rail markers**: Renders BSB segments directly on `.scrub-rail` with reactive percentage positioning, category coloring, and time-range tooltips.
 - **Bilibili history resume pill**: Shows a one-click dismissible resume prompt when loading a history item with `progress_secs > 10`.
@@ -20,7 +22,7 @@ All notable changes to **Velvet · 绒幕** will be documented in this file.
 ### Added
 - **Pure-Rust Leptos `0.8` CSR (WASM) Frontend** (`crates/velvet-frontend`): Modularized into `room/{mod,state,ws,player,sidebar,bili_feed}.rs`, replacing the legacy JS UI and pushing the repository to **91.6% Rust** (`3.4%` JS glue only).
 - **Bilibili Recommended Feed & Watch History**: Added `GET /api/providers/{id}/bilibili/rcmd` (WBI-signed) and `GET /api/providers/{id}/bilibili/history` (cursor-paginated) with **decoupled Feed / Playback accounts** — browse with one account and bind a VIP account to `MediaItem.provider_id` so every room member plays via the same server-side proxy without exposing cookies.
-- **BSB SponsorBlock Auto-Skip**: Integrated `https://bsb.prts.cc/api/skipSegments` (`GET /api/media/sponsor`) with automatic skipping of `sponsor` / `selfpromo` / `interaction` / `intro` / `outro` segments and an in-player **跳广告 / Skip** toggle.
+- **BSB SponsorBlock Auto-Skip**: Integrated `https://bsb.prts.cc/api/skipSegments` (`GET /api/media/sponsor`) with automatic skipping of `sponsor` / `selfpromo` / `interaction` / `intro` / `outro` segments and an in-player **Skip** toggle.
 - **Mobile Danmaku Quick Toggle**: Dedicated touch-friendly danmaku toggle button inside `#r-dock` (visible at `≤ 640px`, accessible in fullscreen).
 
 ### Changed

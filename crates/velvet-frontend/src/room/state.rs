@@ -6,6 +6,7 @@ use velvet_common::models::{
     Room, RoomMember,
 };
 use velvet_common::ws::WsClientMsg;
+use wasm_bindgen::JsCast;
 use web_sys::{EventSource, WebSocket};
 
 use crate::api::{self, BiliSponsorSegment};
@@ -67,6 +68,7 @@ pub struct RoomCtx {
     pub muted: RwSignal<bool>,
     pub rate: RwSignal<f64>,
     pub theater: RwSignal<bool>,
+    pub web_fullscreen: RwSignal<bool>,
     pub engine_hint: RwSignal<String>,
     pub res_label: RwSignal<String>,
     pub hud_text: RwSignal<Option<String>>,
@@ -312,6 +314,64 @@ impl RoomCtx {
             self.wake_controls();
             self.show_hud(lang.pick("已解锁", "Unlocked").to_string());
         }
+    }
+
+    pub fn toggle_fullscreen(&self) {
+        let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+            return;
+        };
+        if doc.fullscreen_element().is_some() {
+            doc.exit_fullscreen();
+            self.web_fullscreen.set(false);
+            unlock_screen_orientation();
+            return;
+        }
+        if self.web_fullscreen.get_untracked() {
+            self.web_fullscreen.set(false);
+            unlock_screen_orientation();
+            return;
+        }
+        let Some(stage) = doc.get_element_by_id("r-stage") else {
+            return;
+        };
+        // Check if element fullscreen is supported; iOS Safari lacks it on non-video elements,
+        // so fall back to CSS web-fullscreen to keep danmaku, custom controls, and lock button.
+        let fs_enabled = js_sys::Reflect::get(&doc, &"fullscreenEnabled".into())
+            .ok()
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let has_req = js_sys::Reflect::get(&stage, &"requestFullscreen".into())
+            .ok()
+            .is_some_and(|v| v.is_function());
+        if fs_enabled && has_req && stage.request_fullscreen().is_ok() {
+            lock_landscape_orientation();
+        } else {
+            self.web_fullscreen.set(true);
+            lock_landscape_orientation();
+        }
+        self.wake_controls();
+    }
+}
+
+pub fn lock_landscape_orientation() {
+    let Some(win) = web_sys::window() else { return };
+    let Ok(screen) = win.screen() else { return };
+    let Ok(orientation) = js_sys::Reflect::get(&screen, &"orientation".into()) else { return };
+    if let Ok(lock_fn) = js_sys::Reflect::get(&orientation, &"lock".into())
+        && let Some(f) = lock_fn.dyn_ref::<js_sys::Function>()
+    {
+        let _ = f.call1(&orientation, &"landscape".into());
+    }
+}
+
+pub fn unlock_screen_orientation() {
+    let Some(win) = web_sys::window() else { return };
+    let Ok(screen) = win.screen() else { return };
+    let Ok(orientation) = js_sys::Reflect::get(&screen, &"orientation".into()) else { return };
+    if let Ok(unlock_fn) = js_sys::Reflect::get(&orientation, &"unlock".into())
+        && let Some(f) = unlock_fn.dyn_ref::<js_sys::Function>()
+    {
+        let _ = f.call0(&orientation);
     }
 }
 
