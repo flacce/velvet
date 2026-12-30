@@ -26,12 +26,12 @@ All notable changes to **Velvet** will be documented in this file.
 - **Tests**: Added `bili_extras` JSON parser unit tests and `velvet-server` ephemeral-listener E2E tests covering health/info, auth, rate limiting, rooms/playlist, and WS `Ping`/`Pong`.
 
 ### Fixed
-- **OpenList / AList browsing & login UX**:
-  - Added `alist_login` API client helper and restored full `AList / OpenList` credentials fields (username, password, Token, root path, OTP) plus one-click Token refresh login for existing entries in `ProvidersModal`.
-  - Fixed `AddMediaModal` browse tab to filter strictly to browsable providers (`AList / OpenList` and `Local`), bind `<select>` value to `sel_provider`, auto-load directories when switching tabs or after providers load, and display loading/empty/error states with a refresh button.
-- **Separated Bilibili accounts & playback providers**:
-  - Extracted `BiliAccountsModal` (dedicated topbar **B站账号** button) for adding Bilibili cookies / PiliPlus JSON and setting the global default playback account, keeping `ProvidersModal` (**片源管理**) dedicated to `AList / OpenList` and `Local / Direct` playback sources.
-  - Defaulted `AddMediaModal` to the Bilibili Recommended tab when Bilibili accounts are configured, guarded `BiliFeedPanel` against duplicate concurrent fetches, and updated empty-state copy to reference the dedicated Bilibili Accounts modal.
+- **Clear separation of «片源账号» (`ProviderAccountsModal`) and «片源管理» (`MediaBrowserModal`)**:
+  - Topbar order is now: current account (change password), admin accounts (`UsersModal`), **片源账号** (`ProviderAccountsModal` — dedicated strictly to logging in / managing Bilibili, AList / OpenList, and Local / Direct credentials, cookie status badges, root-path badges, in-place OpenList re-login, and admin global default Bilibili playback selection), and **片源管理** (`MediaBrowserModal` — dedicated strictly to selecting a source and browsing OpenList/Local paths & files or Bilibili recommended/history feeds, adding directly to the room playlist when inside a room).
+  - Extracted reusable `ProviderDirBrowser` component (`crates/velvet-frontend/src/media_browser.rs`) shared by both `MediaBrowserModal` and the room `AddMediaModal`, displaying `root_path`, auth status, current path, parent/refresh controls, and loading/empty/error states.
+  - Updated `BiliFeedPanel` to auto-prefer Bilibili accounts with a non-empty Cookie, guard against duplicate concurrent fetches, and updated `AddMediaModal` to default to Bilibili Recommended (when available) or Browse Provider.
+  - Added `alist_login` API client helper and restored full `AList / OpenList` credentials fields (username, password, Token, root path, OTP).
+  - Cleared `bili_default_play_provider_id` and invalidated `resolve_cache` on the server when the global default Bilibili provider is deleted.
 
 ### Changed
 - **Admin, accounts & providers modal polish**: Split `ProvidersModal` into 3 tabs (`Bilibili`, `AList / OpenList`, `Local / Direct`) with one-click global default playback selection and PiliPlus multi-account JSON import; upgraded `UsersModal` with system settings summary, online session badges, nickname display, and two-step delete confirmation; replaced the local-only playback account dropdown in `BiliFeedPanel` with a global default indicator.

@@ -1,5 +1,6 @@
 mod add_media;
 mod bili_feed;
+pub use self::bili_feed::BiliFeedPanel;
 mod player;
 mod sidebar;
 mod state;
@@ -26,8 +27,9 @@ use crate::storage::{format_time, get_str, now_ms, set_str, SKIP_SPONSOR_KEY, TH
 
 use self::add_media::AddMediaModal;
 use self::player::{ComposerBar, PlayerDock};
-use self::sidebar::Sidebar;
+use self::sidebar::{append_playlist_item, Sidebar};
 use self::state::{video_el, with_suppress, ChatEntry, RoomCtx};
+use crate::app::RoomAddMediaHook;
 use self::ws::{
     clear_reconnect_timer, close_transports, connect_ws, load_media, manual_toggle_play,
     reconcile_playback,
@@ -115,6 +117,21 @@ pub fn RoomView(
         show_shortcuts: RwSignal::new(false),
         toast,
     };
+
+    // Expose a playlist-add callback so the topbar MediaBrowserModal («片源管理») can add
+    // directly into this room while the user is inside it.
+    let room_add_hook = use_context::<RoomAddMediaHook>();
+    if let Some(hook) = room_add_hook {
+        hook.0.set(Some(Callback::new(move |req: velvet_common::dto::AddPlaylistItemRequest| {
+            let rid = ctx.room_id.get_untracked();
+            spawn_local(async move {
+                let is_first = ctx.current_media.get_untracked().is_none();
+                if let Err(e) = append_playlist_item(ctx, &rid, &req, is_first).await {
+                    ctx.toast.run((e, true));
+                }
+            });
+        })));
+    }
 
     // Bootstrap room details, bridge, and WS
     spawn_local(async move {
@@ -425,6 +442,9 @@ pub fn RoomView(
         audio::destroy();
         mse::detach();
         bridge_destroy();
+        if let Some(hook) = room_add_hook {
+            hook.0.set(None);
+        }
     });
 
     let copy_share = move |_| {

@@ -6,9 +6,16 @@ use crate::api;
 use crate::i18n::Lang;
 use crate::icons::icon;
 use crate::lobby::LobbyView;
-use crate::modals::{BiliAccountsModal, ChangePasswordModal, ProvidersModal, UsersModal};
+use crate::media_browser::MediaBrowserModal;
+use crate::modals::{ChangePasswordModal, ProviderAccountsModal, UsersModal};
 use crate::room::RoomView;
 use crate::storage::{current_pathname, get_token, push_path, set_token};
+use velvet_common::dto::AddPlaylistItemRequest;
+
+/// Optional callback registered by the active `RoomView` so the topbar
+/// `MediaBrowserModal` («片源管理») can add items directly to the current room's playlist.
+#[derive(Clone, Copy)]
+pub struct RoomAddMediaHook(pub RwSignal<Option<Callback<AddPlaylistItemRequest>>>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
@@ -29,8 +36,8 @@ fn parse_route(path: &str) -> Route {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ActiveModal {
     None,
-    Providers,
-    BiliAccounts,
+    ProviderAccounts,
+    MediaBrowser,
     Users,
     Password,
 }
@@ -39,6 +46,8 @@ enum ActiveModal {
 pub fn App() -> impl IntoView {
     let lang = RwSignal::new(Lang::load());
     provide_context(lang);
+    let room_add_hook = RoomAddMediaHook(RwSignal::new(None));
+    provide_context(room_add_hook);
 
     let route = RwSignal::new(parse_route(&current_pathname()));
     let user = RwSignal::new(None::<PublicUser>);
@@ -143,18 +152,18 @@ pub fn App() -> impl IntoView {
                         </button>
                     </Show>
                     <button class="btn ghost sm" type="button"
-                        aria-label=move || lang.get().pick("B站账号", "Bilibili")
-                        title=move || lang.get().pick("B站账号", "Bilibili Accounts")
-                        on:click=move |_| modal.set(ActiveModal::BiliAccounts)>
+                        aria-label=move || lang.get().pick("片源账号", "Accounts")
+                        title=move || lang.get().pick("片源账号（B站 / OpenList / 本地）", "Provider Accounts")
+                        on:click=move |_| modal.set(ActiveModal::ProviderAccounts)>
                         {icon("tv", true)}
-                        <span>{move || lang.get().pick("B站账号", "Bilibili")}</span>
+                        <span>{move || lang.get().pick("片源账号", "Provider Accounts")}</span>
                     </button>
                     <button class="btn ghost sm" type="button"
-                        aria-label=move || lang.get().pick("片源管理", "Providers")
-                        title=move || lang.get().pick("片源管理", "Providers")
-                        on:click=move |_| modal.set(ActiveModal::Providers)>
+                        aria-label=move || lang.get().pick("片源管理", "Sources")
+                        title=move || lang.get().pick("片源管理（浏览 OpenList 路径 / B站推荐）", "Media Sources & Browser")
+                        on:click=move |_| modal.set(ActiveModal::MediaBrowser)>
                         {icon("server", true)}
-                        <span>{move || lang.get().pick("片源管理", "Providers")}</span>
+                        <span>{move || lang.get().pick("片源管理", "Sources")}</span>
                     </button>
                 </Show>
                 <button class="lang-toggle" type="button"
@@ -250,12 +259,37 @@ pub fn App() -> impl IntoView {
 
         {move || match modal.get() {
             ActiveModal::None => view! { <span hidden></span> }.into_any(),
-            ActiveModal::Providers => view! {
-                <ProvidersModal on_close=Callback::new(move |_| modal.set(ActiveModal::None)) toast=push_toast />
+            ActiveModal::ProviderAccounts => view! {
+                <ProviderAccountsModal
+                    is_admin=is_admin()
+                    on_close=Callback::new(move |_| modal.set(ActiveModal::None))
+                    on_open_browser=Callback::new(move |_| modal.set(ActiveModal::MediaBrowser))
+                    toast=push_toast
+                />
             }.into_any(),
-            ActiveModal::BiliAccounts => view! {
-                <BiliAccountsModal is_admin=is_admin() on_close=Callback::new(move |_| modal.set(ActiveModal::None)) toast=push_toast />
-            }.into_any(),
+            ActiveModal::MediaBrowser => {
+                let on_add_media = room_add_hook.0.get();
+                match on_add_media {
+                    Some(cb) => view! {
+                        <MediaBrowserModal
+                            on_close=Callback::new(move |_| modal.set(ActiveModal::None))
+                            on_open_accounts=Callback::new(move |_| modal.set(ActiveModal::ProviderAccounts))
+                            on_add_media=Callback::new(move |req| {
+                                cb.run(req);
+                                modal.set(ActiveModal::None);
+                            })
+                            toast=push_toast
+                        />
+                    }.into_any(),
+                    None => view! {
+                        <MediaBrowserModal
+                            on_close=Callback::new(move |_| modal.set(ActiveModal::None))
+                            on_open_accounts=Callback::new(move |_| modal.set(ActiveModal::ProviderAccounts))
+                            toast=push_toast
+                        />
+                    }.into_any(),
+                }
+            },
             ActiveModal::Password => view! {
                 <ChangePasswordModal on_close=Callback::new(move |_| modal.set(ActiveModal::None)) toast=push_toast />
             }.into_any(),

@@ -7,6 +7,7 @@ mod dom;
 mod i18n;
 mod icons;
 mod lobby;
+mod media_browser;
 mod modals;
 mod mse;
 mod mse_sidx;

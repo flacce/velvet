@@ -88,8 +88,16 @@ pub fn BiliFeedPanel(
             return;
         }
         let mut changed_browse = false;
-        if browse_pid.get_untracked().is_none_or(|id| !list.iter().any(|p| p.id == id)) {
-            let first = list[0].id;
+        if browse_pid
+            .get_untracked()
+            .is_none_or(|id| !list.iter().any(|p| p.id == id))
+        {
+            // Prefer the first Bilibili account that has a non-empty cookie.
+            let preferred = list
+                .iter()
+                .find(|p| p.options.get("cookie").is_some_and(|c| !c.trim().is_empty()))
+                .unwrap_or(&list[0]);
+            let first = preferred.id;
             browse_pid.set(Some(first));
             set_str(BILI_BROWSE_PID_KEY, &first.to_string());
             changed_browse = true;
@@ -102,7 +110,7 @@ pub fn BiliFeedPanel(
     view! {
         <div>
             <Show when=move || bili_providers().is_empty()>
-                <p class="hint">{move || lang.get().pick("请先在「B站账号」中添加至少一个 Bilibili 账号。", "Please add a Bilibili account first.")}</p>
+                <p class="hint">{move || lang.get().pick("请先在「片源账号」中添加至少一个 Bilibili 账号。", "Please add a Bilibili account first in Provider Accounts.")}</p>
             </Show>
             <Show when=move || !bili_providers().is_empty()>
                 <div class="row" style="gap:8px;margin-bottom:10px;flex-wrap:wrap">

@@ -93,214 +93,25 @@ fn parse_bili_cookie_or_piliplus(raw: &str) -> Vec<(String, String)> {
     vec![(String::new(), trimmed.to_string())]
 }
 
+/// «片源账号» modal: dedicated exclusively to logging in, adding, deleting,
+/// and configuring credentials for Bilibili, AList / OpenList, and Local / Direct sources.
 #[component]
-pub fn BiliAccountsModal(
+pub fn ProviderAccountsModal(
     is_admin: bool,
     on_close: Callback<()>,
+    #[prop(optional)] on_open_browser: Option<Callback<()>>,
     toast: Callback<(String, bool)>,
 ) -> impl IntoView {
     let lang = use_lang();
+    let tab = RwSignal::new("bilibili");
     let list = RwSignal::new(Vec::<ProviderConfig>::new());
     let default_bili_pid = RwSignal::new(Option::<uuid::Uuid>::None);
     let allow_reg = RwSignal::new(false);
-    let name = RwSignal::new(String::new());
-    let cookie = RwSignal::new(String::new());
-    let err = RwSignal::new(String::new());
 
-    let refresh = move || {
-        spawn_local(async move {
-            match api::list_providers().await {
-                Ok(v) => list.set(
-                    v.into_iter()
-                        .filter(|p| p.kind == ProviderKind::Bilibili)
-                        .collect(),
-                ),
-                Err(e) => toast.run((e, true)),
-            }
-            if is_admin {
-                if let Ok(s) = api::admin_get_settings().await {
-                    allow_reg.set(s.allow_registration);
-                    default_bili_pid.set(s.default_bili_provider_id);
-                }
-            } else if let Ok(info) = api::server_info().await {
-                default_bili_pid.set(info.default_bili_provider_id);
-            }
-        });
-    };
-    refresh();
-
-    let submit = move |ev: leptos::ev::SubmitEvent| {
-        ev.prevent_default();
-        err.set(String::new());
-        let entries = parse_bili_cookie_or_piliplus(&cookie.get());
-        if entries.is_empty() {
-            err.set(
-                lang.get()
-                    .pick("请输入 Cookie 或 PiliPlus JSON", "Enter a Cookie or PiliPlus JSON")
-                    .to_string(),
-            );
-            return;
-        }
-        let custom_name = name.get().trim().to_string();
-        spawn_local(async move {
-            let mut ok_count = 0usize;
-            for (suggested, c_val) in entries {
-                let mut options = BTreeMap::new();
-                options.insert("cookie".to_string(), c_val);
-                let final_name = if !custom_name.is_empty() && ok_count == 0 && suggested.is_empty() {
-                    custom_name.clone()
-                } else if !suggested.is_empty() {
-                    suggested
-                } else {
-                    "Bilibili".to_string()
-                };
-                let req = CreateProviderRequest {
-                    name: final_name,
-                    kind: ProviderKind::Bilibili,
-                    endpoint: "https://api.bilibili.com".to_string(),
-                    options,
-                    enabled: true,
-                };
-                if api::create_provider(&req).await.is_ok() {
-                    ok_count += 1;
-                }
-            }
-            if ok_count > 0 {
-                name.set(String::new());
-                cookie.set(String::new());
-                toast.run((
-                    format!(
-                        "{} ({ok_count})",
-                        lang.get().pick("已添加 B 站账号", "Bilibili account added")
-                    ),
-                    false,
-                ));
-                refresh();
-            } else {
-                err.set(
-                    lang.get()
-                        .pick("添加失败，请检查 Cookie 格式", "Failed to add account")
-                        .to_string(),
-                );
-            }
-        });
-    };
-
-    view! {
-        <div class="overlay" on:click=move |ev| {
-            if ev.target().is_some_and(|t| t == ev.current_target().unwrap()) {
-                on_close.run(());
-            }
-        }>
-            <div class="card modal wide">
-                <div class="modal-head">
-                    <h3>{move || lang.get().pick("B站账号管理", "Bilibili Accounts")}</h3>
-                    <button class="btn icon-btn ghost" type="button" on:click=move |_| on_close.run(())>{icon("close", true)}</button>
-                </div>
-                <p class="hint" style="margin:0 0 10px">
-                    {move || lang.get().pick(
-                        "这里仅管理 Bilibili 账号（用于拉取推荐/历史记录与设置全局默认播放账号），与 AList / 本地播放片源分开。",
-                        "Manage Bilibili accounts here (feeds/history and global default playback account), separate from AList / Local providers.",
-                    )}
-                </p>
-                <ul class="list" style="margin-bottom:14px">
-                    <Show when=move || list.get().is_empty()>
-                        <li class="hint">{move || lang.get().pick("暂无 B 站账号，请在下方添加。", "No Bilibili accounts yet.")}</li>
-                    </Show>
-                    <For
-                        each=move || list.get()
-                        key=|p| p.id
-                        children=move |p| {
-                            let p_uuid = p.id;
-                            let pid = p.id.to_string();
-                            let p_name = p.name.clone();
-                            let is_enabled = p.enabled;
-                            view! {
-                                <li class="prov-item">
-                                    <span class="badge eng">"bilibili"</span>
-                                    <b class="grow" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{p_name}</b>
-                                    <Show when=move || !is_enabled>
-                                        <span class="badge off">{move || lang.get().pick("已禁用", "Disabled")}</span>
-                                    </Show>
-                                    <Show
-                                        when=move || default_bili_pid.get() == Some(p_uuid)
-                                        fallback=move || view! {
-                                            <Show when=move || is_admin>
-                                                <button class="btn sm outline" type="button" on:click=move |_| {
-                                                    let cur_reg = allow_reg.get_untracked();
-                                                    spawn_local(async move {
-                                                        match api::admin_update_settings(cur_reg, Some(p_uuid), false).await {
-                                                            Ok(res) => {
-                                                                default_bili_pid.set(res.default_bili_provider_id);
-                                                                toast.run((
-                                                                    lang.get().pick("已设为全局默认播放账号（所有设备生效）", "Set as global playback account").to_string(),
-                                                                    false,
-                                                                ));
-                                                            }
-                                                            Err(e) => toast.run((e, true)),
-                                                        }
-                                                    });
-                                                }>
-                                                    {move || lang.get().pick("设为默认播放", "Set Default")}
-                                                </button>
-                                            </Show>
-                                        }
-                                    >
-                                        <span class="badge ok">{move || lang.get().pick("全局默认播放", "Global Default")}</span>
-                                    </Show>
-                                    <button class="btn icon-btn ghost danger" type="button"
-                                            title=move || lang.get().pick("删除", "Delete")
-                                            on:click=move |_| {
-                                        let id = pid.clone();
-                                        spawn_local(async move {
-                                            match api::delete_provider(&id).await {
-                                                Ok(()) => {
-                                                    toast.run((lang.get().pick("账号已删除", "Account deleted").to_string(), false));
-                                                    refresh();
-                                                }
-                                                Err(e) => toast.run((e, true)),
-                                            }
-                                        });
-                                    }>{icon("trash", true)}</button>
-                                </li>
-                            }
-                        }
-                    />
-                </ul>
-                <form on:submit=submit style="border-top:1px solid var(--line);padding-top:12px">
-                    <label>
-                        <span>{move || lang.get().pick("账号名称（导入 JSON 时自动命名）", "Name (auto-named for JSON import)")}</span>
-                        <input prop:value=move || name.get() on:input=move |ev| name.set(event_target_value(&ev))
-                               placeholder=move || lang.get().pick("例如：B站 - 主号", "e.g. Bilibili VIP") />
-                    </label>
-                    <label>
-                        <span>{move || lang.get().pick("Cookie 或 PiliPlus 多账号 JSON", "Cookie or PiliPlus Multi-Account JSON")}</span>
-                        <textarea rows="3" prop:value=move || cookie.get()
-                                  on:input=move |ev| cookie.set(event_target_value(&ev))
-                                  placeholder="SESSDATA=...; bili_jct=...  OR  {\"uid\": {\"cookies\": {...}}}"></textarea>
-                    </label>
-                    <p class="error">{move || err.get()}</p>
-                    <div class="row between">
-                        <button class="btn ghost" type="button" on:click=move |_| on_close.run(())>{move || lang.get().pick("关闭", "Close")}</button>
-                        <button class="btn primary" type="submit">{move || lang.get().pick("添加账号", "Add Account")}</button>
-                    </div>
-                </form>
-            </div>
-        </div>
-    }
-}
-
-#[component]
-pub fn ProvidersModal(
-    on_close: Callback<()>,
-    toast: Callback<(String, bool)>,
-) -> impl IntoView {
-    let lang = use_lang();
-    let tab = RwSignal::new("alist");
-    let list = RwSignal::new(Vec::<ProviderConfig>::new());
     let name = RwSignal::new(String::new());
     let kind = RwSignal::new("local".to_string());
     let endpoint = RwSignal::new(String::new());
+    let cookie = RwSignal::new(String::new());
     let root_path = RwSignal::new(String::new());
     let alist_user = RwSignal::new(String::new());
     let alist_pass = RwSignal::new(String::new());
@@ -316,6 +127,14 @@ pub fn ProvidersModal(
                 Ok(v) => list.set(v),
                 Err(e) => toast.run((e, true)),
             }
+            if is_admin {
+                if let Ok(s) = api::admin_get_settings().await {
+                    allow_reg.set(s.allow_registration);
+                    default_bili_pid.set(s.default_bili_provider_id);
+                }
+            } else if let Ok(info) = api::server_info().await {
+                default_bili_pid.set(info.default_bili_provider_id);
+            }
         });
     };
     refresh();
@@ -325,6 +144,7 @@ pub fn ProvidersModal(
         list.get()
             .into_iter()
             .filter(|p| match cur {
+                "bilibili" => p.kind == ProviderKind::Bilibili,
                 "alist" => p.kind == ProviderKind::Alist,
                 _ => p.kind == ProviderKind::Local || p.kind == ProviderKind::Direct,
             })
@@ -335,6 +155,64 @@ pub fn ProvidersModal(
         ev.prevent_default();
         err.set(String::new());
         let cur_tab = tab.get();
+
+        if cur_tab == "bilibili" {
+            let entries = parse_bili_cookie_or_piliplus(&cookie.get());
+            if entries.is_empty() {
+                err.set(
+                    lang.get()
+                        .pick("请输入 Cookie 或 PiliPlus JSON", "Enter a Cookie or PiliPlus JSON")
+                        .to_string(),
+                );
+                return;
+            }
+            let custom_name = name.get().trim().to_string();
+            busy.set(true);
+            spawn_local(async move {
+                let mut ok_count = 0usize;
+                for (suggested, c_val) in entries {
+                    let mut options = BTreeMap::new();
+                    options.insert("cookie".to_string(), c_val);
+                    let final_name = if !custom_name.is_empty() && ok_count == 0 && suggested.is_empty() {
+                        custom_name.clone()
+                    } else if !suggested.is_empty() {
+                        suggested
+                    } else {
+                        "Bilibili".to_string()
+                    };
+                    let req = CreateProviderRequest {
+                        name: final_name,
+                        kind: ProviderKind::Bilibili,
+                        endpoint: "https://api.bilibili.com".to_string(),
+                        options,
+                        enabled: true,
+                    };
+                    if api::create_provider(&req).await.is_ok() {
+                        ok_count += 1;
+                    }
+                }
+                if ok_count > 0 {
+                    name.set(String::new());
+                    cookie.set(String::new());
+                    toast.run((
+                        format!(
+                            "{} ({ok_count})",
+                            lang.get().pick("已添加 B 站账号", "Bilibili account added")
+                        ),
+                        false,
+                    ));
+                    refresh();
+                } else {
+                    err.set(
+                        lang.get()
+                            .pick("添加失败，请检查 Cookie 格式", "Failed to add account")
+                            .to_string(),
+                    );
+                }
+                busy.set(false);
+            });
+            return;
+        }
 
         if cur_tab == "alist" {
             let ep = endpoint.get().trim().trim_end_matches('/').to_string();
@@ -354,7 +232,6 @@ pub fn ProvidersModal(
             spawn_local(async move {
                 let has_creds = (!u.is_empty() && !pw.is_empty()) || !tok.is_empty();
 
-                // Re-login existing OpenList / AList provider without deleting it.
                 if let Some(pid) = existing_target {
                     if !has_creds {
                         busy.set(false);
@@ -383,7 +260,9 @@ pub fn ProvidersModal(
                             endpoint.set(String::new());
                             root_path.set(String::new());
                             toast.run((
-                                lang.get().pick("OpenList / AList 登录成功，Token 已更新", "OpenList / AList login refreshed").to_string(),
+                                lang.get()
+                                    .pick("OpenList / AList 登录成功，Token 已更新", "OpenList / AList login refreshed")
+                                    .to_string(),
                                 false,
                             ));
                             refresh();
@@ -447,7 +326,7 @@ pub fn ProvidersModal(
                         alist_pass.set(String::new());
                         alist_otp.set(String::new());
                         alist_token.set(String::new());
-                        toast.run((lang.get().pick("片源已添加", "Provider added").to_string(), false));
+                        toast.run((lang.get().pick("片源账号已添加", "Provider account added").to_string(), false));
                         refresh();
                     }
                     Err(e) => err.set(e),
@@ -500,10 +379,25 @@ pub fn ProvidersModal(
         }>
             <div class="card modal wide">
                 <div class="modal-head">
-                    <h3>{move || lang.get().pick("片源管理", "Media Providers")}</h3>
-                    <button class="btn icon-btn ghost" type="button" on:click=move |_| on_close.run(())>{icon("close", true)}</button>
+                    <h3>{move || lang.get().pick("片源账号管理", "Provider Accounts")}</h3>
+                    <div class="row" style="gap:6px">
+                        {on_open_browser.map(|cb| view! {
+                            <button class="btn sm outline" type="button" on:click=move |_| cb.run(())>
+                                {icon("folder", true)}
+                                <span>{move || lang.get().pick("去浏览片源", "Browse Sources")}</span>
+                            </button>
+                        })}
+                        <button class="btn icon-btn ghost" type="button" on:click=move |_| on_close.run(())>{icon("close", true)}</button>
+                    </div>
                 </div>
-                <div class="tabs" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:12px">
+                <div class="tabs tabs-3" style="margin-bottom:12px">
+                    <button type="button" class:active=move || tab.get() == "bilibili" on:click=move |_| {
+                        tab.set("bilibili");
+                        relogin_target.set(None);
+                        err.set(String::new());
+                    }>
+                        {move || lang.get().pick("B站账号", "Bilibili")}
+                    </button>
                     <button type="button" class:active=move || tab.get() == "alist" on:click=move |_| {
                         tab.set("alist");
                         relogin_target.set(None);
@@ -521,7 +415,7 @@ pub fn ProvidersModal(
                 </div>
                 <ul class="list" style="margin-bottom:14px">
                     <Show when=move || filtered_list().is_empty()>
-                        <li class="hint">{move || lang.get().pick("暂无配置项", "No providers configured")}</li>
+                        <li class="hint">{move || lang.get().pick("暂无配置项", "No accounts configured")}</li>
                     </Show>
                     <For
                         each=filtered_list
@@ -534,10 +428,16 @@ pub fn ProvidersModal(
                             let p_ep = p.endpoint.clone();
                             let p_ep_btn = StoredValue::new_local(p.endpoint.clone());
                             let p_name_btn = StoredValue::new_local(p.name.clone());
-                            let p_root_btn = StoredValue::new_local(
-                                p.options.get("root_path").cloned().unwrap_or_default(),
-                            );
+                            let p_root_val = p
+                                .options
+                                .get("root_path")
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or_else(|| "/".to_string());
+                            let p_root_btn = StoredValue::new_local(p_root_val.clone());
+                            let is_bili = p_kind == ProviderKind::Bilibili;
                             let is_alist = p_kind == ProviderKind::Alist;
+                            let has_cookie = p.options.get("cookie").is_some_and(|s| !s.trim().is_empty());
                             let has_auth = p.options.get("token").is_some_and(|s| !s.trim().is_empty())
                                 || (p.options.get("username").is_some_and(|s| !s.trim().is_empty())
                                     && p.options.get("password").is_some_and(|s| !s.is_empty()));
@@ -549,6 +449,41 @@ pub fn ProvidersModal(
                                     <Show when=move || !is_enabled>
                                         <span class="badge off">{move || lang.get().pick("已禁用", "Disabled")}</span>
                                     </Show>
+                                    <Show when=move || is_bili>
+                                        <span class=if has_cookie { "badge ok" } else { "badge off" }>
+                                            {move || if has_cookie {
+                                                lang.get().pick("已登录", "Cookie OK")
+                                            } else {
+                                                lang.get().pick("无 Cookie", "No Cookie")
+                                            }}
+                                        </span>
+                                        <Show
+                                            when=move || default_bili_pid.get() == Some(p_uuid)
+                                            fallback=move || view! {
+                                                <Show when=move || is_admin>
+                                                    <button class="btn sm outline" type="button" on:click=move |_| {
+                                                        let cur_reg = allow_reg.get_untracked();
+                                                        spawn_local(async move {
+                                                            match api::admin_update_settings(cur_reg, Some(p_uuid), false).await {
+                                                                Ok(res) => {
+                                                                    default_bili_pid.set(res.default_bili_provider_id);
+                                                                    toast.run((
+                                                                        lang.get().pick("已设为全局默认播放账号（所有设备生效）", "Set as global playback account").to_string(),
+                                                                        false,
+                                                                    ));
+                                                                }
+                                                                Err(e) => toast.run((e, true)),
+                                                            }
+                                                        });
+                                                    }>
+                                                        {move || lang.get().pick("设为默认播放", "Set Default")}
+                                                    </button>
+                                                </Show>
+                                            }
+                                        >
+                                            <span class="badge ok">{move || lang.get().pick("全局默认播放", "Global Default")}</span>
+                                        </Show>
+                                    </Show>
                                     <Show when=move || is_alist>
                                         <span class=if has_auth { "badge ok" } else { "badge" }>
                                             {move || if has_auth {
@@ -557,8 +492,13 @@ pub fn ProvidersModal(
                                                 lang.get().pick("游客", "Guest")
                                             }}
                                         </span>
+                                        <span class="badge eng" style="font-family:var(--font-mono)">
+                                            {p_root_val.clone()}
+                                        </span>
                                     </Show>
-                                    <span class="hint" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{p_ep.clone()}</span>
+                                    <Show when=move || !is_bili>
+                                        <span class="hint" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{p_ep.clone()}</span>
+                                    </Show>
                                     <Show when=move || is_alist>
                                         <button class="btn sm outline" type="button" on:click=move |_| {
                                             let nm = p_name_btn.get_value();
@@ -587,7 +527,7 @@ pub fn ProvidersModal(
                                                         root_path.set(String::new());
                                                         err.set(String::new());
                                                     }
-                                                    toast.run((lang.get().pick("片源已删除", "Provider deleted").to_string(), false));
+                                                    toast.run((lang.get().pick("已删除", "Deleted").to_string(), false));
                                                     refresh();
                                                 }
                                                 Err(e) => toast.run((e, true)),
@@ -600,6 +540,19 @@ pub fn ProvidersModal(
                     />
                 </ul>
                 <form on:submit=submit style="border-top:1px solid var(--line);padding-top:12px">
+                    <Show when=move || tab.get() == "bilibili">
+                        <label>
+                            <span>{move || lang.get().pick("账号名称（导入 JSON 时自动命名）", "Name (auto-named for JSON import)")}</span>
+                            <input prop:value=move || name.get() on:input=move |ev| name.set(event_target_value(&ev))
+                                   placeholder=move || lang.get().pick("例如：B站 - 主号", "e.g. Bilibili VIP") />
+                        </label>
+                        <label>
+                            <span>{move || lang.get().pick("Cookie 或 PiliPlus 多账号 JSON", "Cookie or PiliPlus Multi-Account JSON")}</span>
+                            <textarea rows="3" prop:value=move || cookie.get()
+                                      on:input=move |ev| cookie.set(event_target_value(&ev))
+                                      placeholder="SESSDATA=...; bili_jct=...  OR  {\"uid\": {\"cookies\": {...}}}"></textarea>
+                        </label>
+                    </Show>
                     <Show when=move || tab.get() == "alist">
                         <Show when=move || relogin_target.get().is_some()>
                             <div class="row between" style="margin-bottom:8px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,0.03)">
@@ -613,6 +566,7 @@ pub fn ProvidersModal(
                                     relogin_target.set(None);
                                     name.set(String::new());
                                     endpoint.set(String::new());
+                                    root_path.set(String::new());
                                     err.set(String::new());
                                 }>{move || lang.get().pick("取消", "Cancel")}</button>
                             </div>
@@ -686,6 +640,8 @@ pub fn ProvidersModal(
                                     lang.get().pick("处理中…", "Working…")
                                 } else if relogin_target.get().is_some() {
                                     lang.get().pick("验证并更新 Token", "Verify & Update Token")
+                                } else if tab.get() == "bilibili" {
+                                    lang.get().pick("添加账号", "Add Account")
                                 } else {
                                     lang.get().pick("添加片源", "Add Provider")
                                 }
@@ -697,6 +653,7 @@ pub fn ProvidersModal(
         </div>
     }
 }
+
 
 #[component]
 pub fn UsersModal(
