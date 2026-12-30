@@ -6,7 +6,7 @@ use crate::api;
 use crate::i18n::Lang;
 use crate::icons::icon;
 use crate::lobby::LobbyView;
-use crate::modals::{ChangePasswordModal, ProvidersModal, UsersModal};
+use crate::modals::{BiliAccountsModal, ChangePasswordModal, ProvidersModal, UsersModal};
 use crate::room::RoomView;
 use crate::storage::{current_pathname, get_token, push_path, set_token};
 
@@ -30,6 +30,7 @@ fn parse_route(path: &str) -> Route {
 enum ActiveModal {
     None,
     Providers,
+    BiliAccounts,
     Users,
     Password,
 }
@@ -142,6 +143,13 @@ pub fn App() -> impl IntoView {
                         </button>
                     </Show>
                     <button class="btn ghost sm" type="button"
+                        aria-label=move || lang.get().pick("B站账号", "Bilibili")
+                        title=move || lang.get().pick("B站账号", "Bilibili Accounts")
+                        on:click=move |_| modal.set(ActiveModal::BiliAccounts)>
+                        {icon("tv", true)}
+                        <span>{move || lang.get().pick("B站账号", "Bilibili")}</span>
+                    </button>
+                    <button class="btn ghost sm" type="button"
                         aria-label=move || lang.get().pick("片源管理", "Providers")
                         title=move || lang.get().pick("片源管理", "Providers")
                         on:click=move |_| modal.set(ActiveModal::Providers)>
@@ -244,6 +252,9 @@ pub fn App() -> impl IntoView {
             ActiveModal::None => view! { <span hidden></span> }.into_any(),
             ActiveModal::Providers => view! {
                 <ProvidersModal on_close=Callback::new(move |_| modal.set(ActiveModal::None)) toast=push_toast />
+            }.into_any(),
+            ActiveModal::BiliAccounts => view! {
+                <BiliAccountsModal is_admin=is_admin() on_close=Callback::new(move |_| modal.set(ActiveModal::None)) toast=push_toast />
             }.into_any(),
             ActiveModal::Password => view! {
                 <ChangePasswordModal on_close=Callback::new(move |_| modal.set(ActiveModal::None)) toast=push_toast />

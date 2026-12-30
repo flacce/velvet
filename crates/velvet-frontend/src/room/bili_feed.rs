@@ -38,6 +38,7 @@ pub fn BiliFeedPanel(
 
     let items = RwSignal::new(Vec::<BiliFeedItem>::new());
     let loading = RwSignal::new(false);
+    let loaded_once = RwSignal::new(false);
     let err = RwSignal::new(String::new());
     let fresh_idx = RwSignal::new(1u32);
     let cursor_max = RwSignal::new(0i64);
@@ -47,7 +48,11 @@ pub fn BiliFeedPanel(
         let Some(pid) = browse_pid.get_untracked() else {
             return;
         };
+        if loading.get_untracked() {
+            return;
+        }
         loading.set(true);
+        loaded_once.set(true);
         err.set(String::new());
         let idx = fresh_idx.get_untracked();
         let max = if append { cursor_max.get_untracked() } else { 0 };
@@ -89,7 +94,7 @@ pub fn BiliFeedPanel(
             set_str(BILI_BROWSE_PID_KEY, &first.to_string());
             changed_browse = true;
         }
-        if changed_browse || items.get_untracked().is_empty() {
+        if changed_browse || (!loaded_once.get_untracked() && items.get_untracked().is_empty()) {
             load_feed(false);
         }
     });
@@ -97,7 +102,7 @@ pub fn BiliFeedPanel(
     view! {
         <div>
             <Show when=move || bili_providers().is_empty()>
-                <p class="hint">{move || lang.get().pick("请先在「片源管理」中添加至少一个 Bilibili 账号。", "Please add a Bilibili provider first.")}</p>
+                <p class="hint">{move || lang.get().pick("请先在「B站账号」中添加至少一个 Bilibili 账号。", "Please add a Bilibili account first.")}</p>
             </Show>
             <Show when=move || !bili_providers().is_empty()>
                 <div class="row" style="gap:8px;margin-bottom:10px;flex-wrap:wrap">
@@ -143,6 +148,9 @@ pub fn BiliFeedPanel(
                 <ul class="list" style="max-height:300px;overflow:auto">
                     <Show when=move || loading.get() && items.get().is_empty()>
                         <li class="hint">{move || lang.get().pick("加载中…", "Loading…")}</li>
+                    </Show>
+                    <Show when=move || !loading.get() && loaded_once.get() && err.get().is_empty() && items.get().is_empty()>
+                        <li class="hint">{move || if is_history { lang.get().pick("暂无观看历史", "No watch history") } else { lang.get().pick("暂无推荐内容，请检查 Cookie 是否有效", "No recommendations found") }}</li>
                     </Show>
                     <For
                         each=move || items.get()

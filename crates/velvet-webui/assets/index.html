@@ -8,20 +8,21 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.json">
 <title>Velvet · 绒幕影院</title>
 <link rel="stylesheet" href="/css/tokens.css">
 <link rel="stylesheet" href="/css/layout.css">
 <link rel="stylesheet" href="/css/cinema.css">
 
 <script type="module">
-import init, * as bindings from '/velvet-frontend-18c5c5687106d188.js';
+import init, * as bindings from '/velvet-frontend-ee7f58cf026ee11f.js';
 
 window.wasmBindings = bindings;
 
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: '/velvet-frontend-292ea6ce3761e7cf_bg.wasm' });
+    wasm = await init({ module_or_path: '/velvet-frontend-5d61828319f46b97_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -35,7 +36,8 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 
 
 
+
 <script src="/media_bridge.js" type="module"></script>
-<link rel="modulepreload" href="/velvet-frontend-18c5c5687106d188.js" crossorigin="anonymous" integrity="sha384-zhB9va9LnjwBLl/S28XKyf0386PNK2PmBTOw7ExAsoYubBFJLqBbnCGctxmRnarK"><link rel="preload" href="/velvet-frontend-292ea6ce3761e7cf_bg.wasm" crossorigin="anonymous" integrity="sha384-lsFFEbHtz1Cv5F4h9RZxUtUrt1O0atqYJ77c6Z3CiE+47BdCZMRhJAuYQPdmFqbL" as="fetch" type="application/wasm"></head>
-<body></body>
+<link rel="modulepreload" href="/velvet-frontend-ee7f58cf026ee11f.js" crossorigin="anonymous" integrity="sha384-b/16MGjao7+vLvntYNm1pJW66GjY2X/1P39c7gNbpjBh3UA+MsXxRU0M9twiDT4G"><link rel="preload" href="/velvet-frontend-5d61828319f46b97_bg.wasm" crossorigin="anonymous" integrity="sha384-NZTDUAVzvCcKAp4+ZAllnh+xzgmWuyGx6W47o/d/bS21VGVxqb9C5yZHT02+2bSQ" as="fetch" type="application/wasm"></head>
+<body><div id="boot-loader" aria-hidden="true"></div></body>
 </html>

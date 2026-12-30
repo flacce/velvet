@@ -115,6 +115,15 @@ pub async fn delete_provider(
         return Err(AppError::NotFound(format!("片源 `{id}` 不存在")).into());
     }
     state.providers.alist_invalidate_token(id).await;
+    if let Ok(Some(cur)) = state.storage.get_meta("bili_default_play_provider_id").await
+        && cur.trim() == id.to_string()
+    {
+        let _ = state
+            .storage
+            .set_meta("bili_default_play_provider_id", "")
+            .await;
+        state.resolve_cache.invalidate_all();
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

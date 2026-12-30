@@ -234,6 +234,30 @@ pub async fn delete_provider(id: &str) -> Result<(), String> {
     req_no_content(Method::DELETE, &format!("/api/providers/{enc}")).await
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct AlistLoginRequest {
+    pub provider_id: Option<Uuid>,
+    pub endpoint: String,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub otp_code: Option<String>,
+    pub token: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AlistLoginResponse {
+    pub token: String,
+    pub username: String,
+    #[allow(dead_code)]
+    pub base_path: String,
+    #[allow(dead_code)]
+    pub role: i64,
+}
+
+pub async fn alist_login(payload: &AlistLoginRequest) -> Result<AlistLoginResponse, String> {
+    req(Method::POST, "/api/providers/alist/login", Some(payload)).await
+}
+
 pub async fn browse_media(provider_id: Uuid, path: &str) -> Result<BrowseMediaResponse, String> {
     let p = js_sys::encode_uri_component(path);
     req(

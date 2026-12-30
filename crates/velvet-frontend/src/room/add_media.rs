@@ -18,34 +18,77 @@ use super::state::RoomCtx;
 pub fn AddMediaModal(ctx: RoomCtx) -> impl IntoView {
     let lang = use_lang();
     let mode = RwSignal::new("url");
+    let user_picked_mode = RwSignal::new(false);
     let title = RwSignal::new(String::new());
     let target = RwSignal::new(String::new());
     let kind = RwSignal::new("direct".to_string());
     let err = RwSignal::new(String::new());
 
     let providers = RwSignal::new(Vec::<ProviderConfig>::new());
+    let providers_loaded = RwSignal::new(false);
+    let browsable_providers = move || {
+        providers
+            .get()
+            .into_iter()
+            .filter(|p| matches!(p.kind, ProviderKind::Local | ProviderKind::Alist))
+            .collect::<Vec<_>>()
+    };
     let sel_provider = RwSignal::new(None::<Uuid>);
     let cur_path = RwSignal::new("/".to_string());
     let entries = RwSignal::new(Vec::<ProviderEntry>::new());
-
-    spawn_local(async move {
-        if let Ok(list) = api::list_providers().await {
-            if let Some(first) = list.iter().find(|p| matches!(p.kind, ProviderKind::Local | ProviderKind::Alist)) {
-                sel_provider.set(Some(first.id));
-            }
-            providers.set(list);
-        }
-    });
+    let loading_dir = RwSignal::new(false);
+    let browse_gen = RwSignal::new(0u64);
 
     let load_dir = move |pid: Uuid, path: String| {
+        let req_gen = browse_gen.get_untracked().wrapping_add(1);
+        browse_gen.set(req_gen);
         cur_path.set(path.clone());
+        err.set(String::new());
+        entries.set(Vec::new());
+        loading_dir.set(true);
         spawn_local(async move {
-            match api::browse_media(pid, &path).await {
+            let res = api::browse_media(pid, &path).await;
+            if browse_gen.get_untracked() != req_gen {
+                return;
+            }
+            match res {
                 Ok(resp) => entries.set(resp.entries),
                 Err(e) => err.set(e),
             }
+            loading_dir.set(false);
         });
     };
+
+    spawn_local(async move {
+        if let Ok(list) = api::list_providers().await {
+            if let Some(first) = list
+                .iter()
+                .find(|p| matches!(p.kind, ProviderKind::Local | ProviderKind::Alist))
+            {
+                sel_provider.set(Some(first.id));
+            }
+            let has_bili = list.iter().any(|p| p.kind == ProviderKind::Bilibili);
+            providers.set(list);
+            if has_bili && !user_picked_mode.get_untracked() {
+                mode.set("rcmd");
+            }
+        }
+        providers_loaded.set(true);
+    });
+
+    // Auto-load directory when switching to browse mode or once browsable providers finish loading.
+    Effect::new(move |_| {
+        let cur_mode = mode.get();
+        let pid = sel_provider.get();
+        if cur_mode == "browse"
+            && let Some(pid) = pid
+            && entries.get_untracked().is_empty()
+            && !loading_dir.get_untracked()
+            && err.get_untracked().is_empty()
+        {
+            load_dir(pid, cur_path.get_untracked());
+        }
+    });
 
     let adding_folder = RwSignal::new(false);
 
@@ -241,20 +284,27 @@ pub fn AddMediaModal(ctx: RoomCtx) -> impl IntoView {
                     <button class="btn icon-btn ghost" type="button" on:click=move |_| ctx.show_add_media.set(false)>{icon("close", true)}</button>
                 </div>
                 <div class="tabs tabs-4" style="margin-bottom:12px">
-                    <button type="button" class:active=move || mode.get() == "rcmd" on:click=move |_| mode.set("rcmd")>
+                    <button type="button" class:active=move || mode.get() == "rcmd" on:click=move |_| {
+                        user_picked_mode.set(true);
+                        mode.set("rcmd");
+                    }>
                         {move || lang.get().pick("B站推荐", "Recommended")}
                     </button>
-                    <button type="button" class:active=move || mode.get() == "history" on:click=move |_| mode.set("history")>
+                    <button type="button" class:active=move || mode.get() == "history" on:click=move |_| {
+                        user_picked_mode.set(true);
+                        mode.set("history");
+                    }>
                         {move || lang.get().pick("观看历史", "History")}
                     </button>
-                    <button type="button" class:active=move || mode.get() == "url" on:click=move |_| mode.set("url")>
+                    <button type="button" class:active=move || mode.get() == "url" on:click=move |_| {
+                        user_picked_mode.set(true);
+                        mode.set("url");
+                    }>
                         {move || lang.get().pick("直链 / B站", "URL / Bilibili")}
                     </button>
                     <button type="button" class:active=move || mode.get() == "browse" on:click=move |_| {
+                        user_picked_mode.set(true);
                         mode.set("browse");
-                        if let Some(pid) = sel_provider.get() {
-                            load_dir(pid, cur_path.get_untracked());
-                        }
                     }>
                         {move || lang.get().pick("浏览片源", "Browse Provider")}
                     </button>
@@ -303,99 +353,129 @@ pub fn AddMediaModal(ctx: RoomCtx) -> impl IntoView {
                 </Show>
 
                 <Show when=move || mode.get() == "browse">
-                    <div class="row" style="margin-bottom:8px;gap:8px">
-                        <select class="grow" on:change=move |ev| {
-                            if let Ok(id) = Uuid::parse_str(&event_target_value(&ev)) {
-                                sel_provider.set(Some(id));
-                                load_dir(id, "/".to_string());
-                            }
-                        }>
-                            <For
-                                each=move || providers.get()
-                                key=|p| p.id
-                                children=|p| view! { <option value=p.id.to_string()>{format!("{} ({})", p.name, p.kind.as_str())}</option> }
-                            />
-                        </select>
-                        <button class="btn sm ghost" type="button" on:click=move |_| {
-                            if let Some(pid) = sel_provider.get() {
-                                let p = cur_path.get_untracked();
-                                let parent = p.rsplit_once('/').map(|(a, _)| if a.is_empty() { "/" } else { a }).unwrap_or("/").to_string();
-                                load_dir(pid, parent);
-                            }
-                        }>{icon("back", true)}</button>
-                        <button class="btn sm primary" type="button"
-                                disabled=move || adding_folder.get() || entries.get().iter().all(|e| e.is_dir)
-                                on:click=move |_| {
-                                    if let Some(pid) = sel_provider.get_untracked() {
-                                        add_entries_batch(pid, entries.get_untracked());
-                                    }
-                                }>
-                            {icon("plus", true)}
-                            <span>{move || {
-                                let cnt = entries.get().iter().filter(|e| !e.is_dir).count();
-                                if adding_folder.get() {
-                                    lang.get().pick("添加中…", "Adding…").to_string()
+                    <Show
+                        when=move || !browsable_providers().is_empty()
+                        fallback=move || view! {
+                            <p class="hint">
+                                {move || if providers_loaded.get() {
+                                    lang.get().pick("暂无可浏览的片源，请先在「片源管理」中添加 AList / OpenList 或本地目录。", "No browsable providers configured. Add an AList / OpenList or Local provider first.")
                                 } else {
-                                    format!("{} ({cnt})", lang.get().pick("加入全部", "Add All"))
-                                }
-                            }}</span>
-                        </button>
-                    </div>
-                    <div class="hint" style="margin-bottom:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-                        {move || cur_path.get()}
-                    </div>
-                    <p class="error">{move || err.get()}</p>
-                    <ul class="list" style="max-height:280px;overflow:auto">
-                        <For
-                            each=move || entries.get()
-                            key=|e| e.path.clone()
-                            children=move |e| {
-                                let entry = e.clone();
-                                let folder_path = entry.path.clone();
-                                let is_dir = entry.is_dir;
-                                view! {
-                                    <li class="click" on:click=move |_| {
-                                        let Some(pid) = sel_provider.get() else { return; };
-                                        if entry.is_dir {
-                                            load_dir(pid, entry.path.clone());
-                                        } else {
-                                            let pk = providers.get().into_iter().find(|p| p.id == pid).map(|p| p.kind).unwrap_or(ProviderKind::Local);
-                                            add_and_close(AddPlaylistItemRequest {
-                                                title: entry.name.clone(),
-                                                kind: entry.media_kind.unwrap_or(MediaKind::Video),
-                                                provider_id: Some(pid),
-                                                provider_kind: pk,
-                                                source: entry.path.clone(),
-                                                duration_secs: None,
-                                                thumbnail: entry.thumbnail.clone(),
-                                                headers: BTreeMap::new(),
-                                                subtitles: Vec::new(),
-                                            });
+                                    lang.get().pick("加载片源中…", "Loading providers…")
+                                }}
+                            </p>
+                        }
+                    >
+                        <div class="row" style="margin-bottom:8px;gap:8px">
+                            <select class="grow"
+                                    prop:value=move || sel_provider.get().map(|id| id.to_string()).unwrap_or_default()
+                                    on:change=move |ev| {
+                                        if let Ok(id) = Uuid::parse_str(&event_target_value(&ev)) {
+                                            sel_provider.set(Some(id));
+                                            load_dir(id, "/".to_string());
                                         }
                                     }>
-                                        {if is_dir { icon("folder", true).into_any() } else { icon("video", true).into_any() }}
-                                        <span class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{e.name}</span>
-                                        {is_dir.then(|| {
-                                            let fp = folder_path.clone();
-                                            view! {
-                                                <button class="btn sm outline" type="button"
-                                                        disabled=move || adding_folder.get()
-                                                        on:click=move |ev| {
-                                                            ev.stop_propagation();
-                                                            if let Some(pid) = sel_provider.get_untracked() {
-                                                                add_folder_by_path(pid, fp.clone());
-                                                            }
-                                                        }>
-                                                    {icon("plus", true)}
-                                                    <span>{move || lang.get().pick("加入", "Add")}</span>
-                                                </button>
+                                <For
+                                    each=browsable_providers
+                                    key=|p| p.id
+                                    children=|p| view! { <option value=p.id.to_string()>{format!("{} ({})", p.name, p.kind.as_str())}</option> }
+                                />
+                            </select>
+                            <button class="btn sm ghost" type="button"
+                                    title=move || lang.get().pick("返回上级", "Parent folder")
+                                    on:click=move |_| {
+                                        if let Some(pid) = sel_provider.get() {
+                                            let p = cur_path.get_untracked();
+                                            let parent = p.rsplit_once('/').map(|(a, _)| if a.is_empty() { "/" } else { a }).unwrap_or("/").to_string();
+                                            load_dir(pid, parent);
+                                        }
+                                    }>{icon("back", true)}</button>
+                            <button class="btn sm ghost" type="button"
+                                    title=move || lang.get().pick("刷新", "Refresh")
+                                    on:click=move |_| {
+                                        if let Some(pid) = sel_provider.get_untracked() {
+                                            load_dir(pid, cur_path.get_untracked());
+                                        }
+                                    }>{icon("refresh", true)}</button>
+                            <button class="btn sm primary" type="button"
+                                    disabled=move || adding_folder.get() || entries.get().iter().all(|e| e.is_dir)
+                                    on:click=move |_| {
+                                        if let Some(pid) = sel_provider.get_untracked() {
+                                            add_entries_batch(pid, entries.get_untracked());
+                                        }
+                                    }>
+                                {icon("plus", true)}
+                                <span>{move || {
+                                    let cnt = entries.get().iter().filter(|e| !e.is_dir).count();
+                                    if adding_folder.get() {
+                                        lang.get().pick("添加中…", "Adding…").to_string()
+                                    } else {
+                                        format!("{} ({cnt})", lang.get().pick("加入全部", "Add All"))
+                                    }
+                                }}</span>
+                            </button>
+                        </div>
+                        <div class="hint" style="margin-bottom:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                            {move || cur_path.get()}
+                        </div>
+                        <p class="error">{move || err.get()}</p>
+                        <ul class="list" style="max-height:280px;overflow:auto">
+                            <Show when=move || loading_dir.get()>
+                                <li class="hint">{move || lang.get().pick("加载目录中…", "Loading directory…")}</li>
+                            </Show>
+                            <Show when=move || !loading_dir.get() && err.get().is_empty() && entries.get().is_empty()>
+                                <li class="hint">{move || lang.get().pick("该目录下没有文件", "No files in this directory")}</li>
+                            </Show>
+                            <For
+                                each=move || entries.get()
+                                key=|e| e.path.clone()
+                                children=move |e| {
+                                    let entry = e.clone();
+                                    let folder_path = entry.path.clone();
+                                    let is_dir = entry.is_dir;
+                                    view! {
+                                        <li class="click" on:click=move |_| {
+                                            let Some(pid) = sel_provider.get() else { return; };
+                                            if entry.is_dir {
+                                                load_dir(pid, entry.path.clone());
+                                            } else {
+                                                let pk = providers.get().into_iter().find(|p| p.id == pid).map(|p| p.kind).unwrap_or(ProviderKind::Local);
+                                                add_and_close(AddPlaylistItemRequest {
+                                                    title: entry.name.clone(),
+                                                    kind: entry.media_kind.unwrap_or(MediaKind::Video),
+                                                    provider_id: Some(pid),
+                                                    provider_kind: pk,
+                                                    source: entry.path.clone(),
+                                                    duration_secs: None,
+                                                    thumbnail: entry.thumbnail.clone(),
+                                                    headers: BTreeMap::new(),
+                                                    subtitles: Vec::new(),
+                                                });
                                             }
-                                        })}
-                                    </li>
+                                        }>
+                                            {if is_dir { icon("folder", true).into_any() } else { icon("video", true).into_any() }}
+                                            <span class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{e.name}</span>
+                                            {is_dir.then(|| {
+                                                let fp = folder_path.clone();
+                                                view! {
+                                                    <button class="btn sm outline" type="button"
+                                                            disabled=move || adding_folder.get()
+                                                            on:click=move |ev| {
+                                                                ev.stop_propagation();
+                                                                if let Some(pid) = sel_provider.get_untracked() {
+                                                                    add_folder_by_path(pid, fp.clone());
+                                                                }
+                                                            }>
+                                                        {icon("plus", true)}
+                                                        <span>{move || lang.get().pick("加入", "Add")}</span>
+                                                    </button>
+                                                }
+                                            })}
+                                        </li>
+                                    }
                                 }
-                            }
-                        />
-                    </ul>
+                            />
+                        </ul>
+                    </Show>
                 </Show>
             </div>
         </div>
