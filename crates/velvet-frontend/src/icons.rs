@@ -35,6 +35,8 @@ pub fn icon(name: &'static str, small: bool) -> impl IntoView {
         "send" => r#"<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>"#,
         "link" => r#"<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>"#,
         "chat" => r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#,
+        "dm-on" => r#"<rect x="2" y="4" width="20" height="16" rx="3"/><line x1="6" y1="9.5" x2="14" y2="9.5"/><line x1="10" y1="14.5" x2="18" y2="14.5"/>"#,
+        "dm-off" => r#"<rect x="2" y="4" width="20" height="16" rx="3"/><line x1="6" y1="9.5" x2="12" y2="9.5"/><line x1="12" y1="14.5" x2="18" y2="14.5"/><line x1="3" y1="21" x2="21" y2="3"/>"#,
         _ => "",
     };
     view! {

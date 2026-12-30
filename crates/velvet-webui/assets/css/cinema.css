@@ -330,8 +330,12 @@ body:has(.stage.web-fs) { overflow: hidden; overscroll-behavior: none; }
   background: var(--ok); border: 2px solid var(--panel-solid); box-shadow: 0 0 6px var(--ok-glow);
 }
 .crown { color: var(--gold); display: inline-flex; }
-.dm-mobile-btn { display: none; font-size: 12px; font-weight: 700; }
-.dm-mobile-btn.active { color: #fff; background: rgba(99, 102, 241, 0.72); }
+.dm-mobile-btn { display: none; }
+.dm-mobile-btn.active {
+  color: #5eead4;
+  background: rgba(14, 165, 233, 0.18);
+  border-color: rgba(45, 212, 191, 0.45);
+}
 .dm-more-btn { display: none; }
 
 @media (max-width: 960px) {
