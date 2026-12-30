@@ -20,6 +20,8 @@ All notable changes to **Velvet** will be documented in this file.
 - **Tests**: Added `bili_extras` JSON parser unit tests and `velvet-server` ephemeral-listener E2E tests covering health/info, auth, rate limiting, rooms/playlist, and WS `Ping`/`Pong`.
 
 ### Changed
+- **Auto Aliyun CDN probing**: Restricted Bilibili automatic CDN probing to Aliyun UPOS mirrors (`ali`, `alib`, `alio1`) and removed the manual CDN selector from the room status bar.
+- **Manual RTT sync button**: Made the room `RTT` badge clickable (`#r-rtt-sync-btn`) to trigger an immediate `Ping` + `RequestState` and force playback alignment regardless of drift threshold.
 - Forced `Cache-Control: public, max-age=1800` on `/api/media/segment/{token}` fallback responses so upstream `no-cache` headers cannot bypass CDN caching.
 - Split `crates/velvet-providers/src/bilibili.rs` into `bilibili/{mod,auth,dash,resolve}.rs` with all public exports preserved.
 - Split `crates/velvet-storage/src/repos.rs` into `repos/{mod,users,rooms,providers,danmaku}.rs` with all `Storage` methods unchanged.

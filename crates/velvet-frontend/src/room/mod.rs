@@ -62,6 +62,7 @@ pub fn RoomView(
         rtt_samples: StoredValue::new_local(Vec::new()),
         last_revision: RwSignal::new(0),
         drift_secs: RwSignal::new(None),
+        force_sync_next: RwSignal::new(false),
         ws_handle: StoredValue::new_local(None),
         sse_handle: StoredValue::new_local(None),
         use_sse: RwSignal::new(false),
@@ -98,8 +99,6 @@ pub fn RoomView(
         hud_timer: StoredValue::new_local(None),
         qualities: RwSignal::new(Vec::new()),
         active_qn: RwSignal::new(None),
-        cdns: RwSignal::new(Vec::new()),
-        active_cdn: RwSignal::new(None),
         sponsor_segments: RwSignal::new(Vec::new()),
         skipped_uuids: StoredValue::new_local(Vec::new()),
         skip_sponsor: RwSignal::new(get_str(SKIP_SPONSOR_KEY).as_deref() != Some("0")),
@@ -670,10 +669,17 @@ pub fn RoomView(
                           class:off=move || !ctx.ws_connected.get()></span>
                     <span>{move || ctx.ws_label.get()}</span>
                 </span>
-                <span class="badge">{move || match ctx.rtt_ms.get() {
-                    Some(ms) => format!("RTT {ms}ms"),
-                    None => "RTT --".to_string(),
-                }}</span>
+                <button id="r-rtt-sync-btn"
+                        class="badge rtt-sync-btn"
+                        type="button"
+                        title=move || lang.get().pick("点击手动同步进度条", "Click to sync playback position")
+                        aria-label=move || lang.get().pick("手动同步进度", "Manual sync")
+                        on:click=move |_| ws::manual_sync(ctx, lang.get())>
+                    {move || match ctx.rtt_ms.get() {
+                        Some(ms) => format!("RTT {ms}ms ↻"),
+                        None => "RTT -- ↻".to_string(),
+                    }}
+                </button>
                 <span class="badge">{move || match ctx.drift_secs.get() {
                     Some(d) => format!("Drift {d:+.2}s"),
                     None => "Drift --".to_string(),
@@ -693,20 +699,6 @@ pub fn RoomView(
                             }>
                         <For each=move || ctx.qualities.get() key=|q| q.id children=|q| view! {
                             <option value=q.id.to_string()>{q.label}</option>
-                        } />
-                    </select>
-                </Show>
-                <Show when=move || !ctx.cdns.get().is_empty()>
-                    <select class="quality-select"
-                            prop:value=move || ctx.active_cdn.get().unwrap_or_default()
-                            on:change=move |ev| {
-                                let c = event_target_value(&ev);
-                                ctx.save_cdn(&c);
-                                let pos = video_el().map(|v| v.current_time());
-                                load_media(ctx, ctx.current_media.get_untracked(), pos);
-                            }>
-                        <For each=move || ctx.cdns.get() key=|c| c.id.clone() children=|c| view! {
-                            <option value=c.id>{c.label}</option>
                         } />
                     </select>
                 </Show>

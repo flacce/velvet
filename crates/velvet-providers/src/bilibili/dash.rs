@@ -182,10 +182,8 @@ pub struct BiliDashStreamInfo {
 
 const AUTO_PROBE_HOSTS: &[&str] = &[
     "upos-sz-mirrorali.bilivideo.com",
-    "upos-sz-mirrorcos.bilivideo.com",
-    "upos-sz-mirrorhw.bilivideo.com",
-    "upos-sz-mirrorcosb.bilivideo.com",
     "upos-sz-mirroralib.bilivideo.com",
+    "upos-sz-mirroralio1.bilivideo.com",
 ];
 
 const MAX_PROBE_CANDIDATES: usize = 8;
@@ -227,7 +225,7 @@ pub fn build_bili_fallback_urls(primary: &str, candidates: &[String]) -> Vec<Str
     out
 }
 
-/// Builds a bounded, deduplicated list of candidate URLs for parallel CDN speed probing.
+/// Builds a bounded, deduplicated list of Aliyun UPOS mirrors for parallel CDN speed probing.
 pub fn build_bili_probe_urls(primary: &str, candidates: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut push_unique = |u: String| {
@@ -235,13 +233,6 @@ pub fn build_bili_probe_urls(primary: &str, candidates: &[String]) -> Vec<String
             out.push(u);
         }
     };
-    push_unique(primary.to_string());
-    // Include raw clean UPOS candidates before synthetic mirror rewrites.
-    for c in candidates {
-        if is_clean_upos_url(c) {
-            push_unique(c.clone());
-        }
-    }
     // Only rewrite a genuine non-mcdn UPOS URL; rewriting an mcdn /v1/resource/ URL yields 403.
     let base = candidates
         .iter()
@@ -254,7 +245,9 @@ pub fn build_bili_probe_urls(primary: &str, candidates: &[String]) -> Vec<String
                 push_unique(rewritten);
             }
         }
+        return out;
     }
+    push_unique(primary.to_string());
     for c in candidates {
         push_unique(c.clone());
     }
@@ -692,10 +685,10 @@ mod tests {
             "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12/34/file.m4s?e=1".to_string(),
         ];
         let probed = build_bili_probe_urls(primary, &candidates);
-        assert!(probed.len() <= MAX_PROBE_CANDIDATES);
-        assert_eq!(probed[0], primary);
+        assert_eq!(probed.len(), 3);
         assert!(probed.iter().any(|u| u.contains("upos-sz-mirrorali.bilivideo.com")));
-        assert!(probed.iter().any(|u| u.contains("upos-sz-mirrorcos.bilivideo.com")));
+        assert!(probed.iter().any(|u| u.contains("upos-sz-mirroralib.bilivideo.com")));
+        assert!(probed.iter().any(|u| u.contains("upos-sz-mirroralio1.bilivideo.com")));
         let mut uniq = probed.clone();
         uniq.sort();
         uniq.dedup();
@@ -710,8 +703,8 @@ mod tests {
         let probed = build_bili_probe_urls(upos, &candidates);
         assert!(probed.iter().all(|u| !u.contains("mirrorali.bilivideo.com/v1/resource")));
         assert!(probed.iter().all(|u| !u.contains("mirrorcos.bilivideo.com/v1/resource")));
+        assert!(probed.iter().all(|u| !u.contains("mcdn.bilivideo.cn")));
         assert!(probed.iter().any(|u| u.contains("mirrorali.bilivideo.com/upgcxcode/")));
-        assert!(probed.iter().any(|u| u == upos));
         let fallbacks = build_bili_fallback_urls(upos, &candidates);
         assert!(fallbacks.iter().all(|u| !u.contains("mirrorali.bilivideo.com/v1/resource")));
     }

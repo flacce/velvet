@@ -73,6 +73,15 @@ pub(super) fn manual_toggle_play(ctx: RoomCtx, lang: Lang, show_hud: bool) {
     }
 }
 
+/// Requests a fresh RTT ping and server state snapshot, forcing an immediate seek alignment
+/// regardless of the normal drift threshold.
+pub(super) fn manual_sync(ctx: RoomCtx, lang: Lang) {
+    ctx.force_sync_next.set(true);
+    ctx.send_ws(&WsClientMsg::Ping { client_time_ms: now_ms() });
+    ctx.send_ws(&WsClientMsg::RequestState);
+    ctx.show_hud(lang.pick("⟳ 正在同步进度…", "⟳ Syncing…").to_string());
+}
+
 pub fn reconcile_playback(ctx: RoomCtx) {
     let Some(v) = video_el() else {
         return;
@@ -97,9 +106,15 @@ pub fn reconcile_playback(ctx: RoomCtx) {
         .unwrap_or(1.5);
 
     let had_pending_seek = ctx.pending_seek.get_untracked().is_some();
+    let force_sync = ctx.force_sync_next.get_untracked();
 
     with_suppress(ctx, || {
-        if st.playing && drift.abs() > 0.5 && drift.abs() <= threshold && !had_pending_seek {
+        if !force_sync
+            && st.playing
+            && drift.abs() > 0.5
+            && drift.abs() <= threshold
+            && !had_pending_seek
+        {
             // Smooth rate nudging (±3%) to eliminate micro-drift without hard seek stutter
             let nudge = if drift > 0.0 { 0.97 } else { 1.03 };
             let target_rate = (st.playback_rate * nudge).clamp(0.25, 4.0);
@@ -110,10 +125,20 @@ pub fn reconcile_playback(ctx: RoomCtx) {
             v.set_playback_rate(st.playback_rate);
             ctx.rate.set(st.playback_rate);
         }
-        if (had_pending_seek || drift.abs() > threshold) && expected.is_finite() && expected >= 0.0 {
+        if (force_sync || had_pending_seek || drift.abs() > threshold)
+            && expected.is_finite()
+            && expected >= 0.0
+        {
             v.set_current_time(expected);
             ctx.current_time.set(expected);
             ctx.pending_seek.set(None);
+            if force_sync {
+                ctx.force_sync_next.set(false);
+                ctx.drift_secs.set(Some(0.0));
+                ctx.show_hud(format!("⟳ {:.2}s → 0.00s", drift));
+            }
+        } else if force_sync {
+            ctx.force_sync_next.set(false);
         }
         if st.playing && v.paused() {
             if !ctx.autoplay_blocked.get_untracked() {
@@ -161,7 +186,6 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
     let Some(m) = media else {
         ctx.current_media.set(None);
         ctx.qualities.set(Vec::new());
-        ctx.cdns.set(Vec::new());
         ctx.sponsor_segments.set(Vec::new());
         ctx.skipped_uuids.update_value(|v| v.clear());
         ctx.res_label.set(String::new());
@@ -182,7 +206,6 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
     };
 
     let qn = ctx.preferred_qn();
-    let cdn = ctx.preferred_cdn();
     let room_id = ctx.room_id.get_untracked();
 
     spawn_local(async move {
@@ -191,7 +214,7 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
             provider_kind: Some(m.provider_kind),
             target: m.source.clone(),
             quality: qn,
-            cdn,
+            cdn: None,
         };
         match api::resolve_media(&req).await {
             Ok(resp) => {
@@ -228,8 +251,6 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
                 ctx.engine_hint.set(hint.to_string());
                 ctx.qualities.set(r.qualities);
                 ctx.active_qn.set(r.active_quality);
-                ctx.cdns.set(r.cdns);
-                ctx.active_cdn.set(r.active_cdn);
 
                 let subs_json = serde_json::to_string(&r.subtitles).unwrap_or_else(|_| "[]".to_string());
                 bridge_attach(&stream_url, hint, &subs_json).await;

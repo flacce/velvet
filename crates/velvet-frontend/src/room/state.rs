@@ -2,8 +2,8 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use uuid::Uuid;
 use velvet_common::models::{
-    MediaCdnOption, MediaItem, MediaQualityOption, PlaybackEngineHint, PlaybackState, PlaylistItem,
-    Room, RoomMember,
+    MediaItem, MediaQualityOption, PlaybackEngineHint, PlaybackState, PlaylistItem, Room,
+    RoomMember,
 };
 use velvet_common::ws::WsClientMsg;
 use web_sys::{EventSource, WebSocket};
@@ -11,7 +11,7 @@ use web_sys::{EventSource, WebSocket};
 use crate::api::{self, BiliSponsorSegment};
 use crate::dom;
 use crate::i18n::Lang;
-use crate::storage::{get_str, set_str, CDN_KEY, QN_KEY};
+use crate::storage::{get_str, set_str, QN_KEY};
 
 pub const DM_COLORS: &[&str] = &["#ffffff", "#ff5a64", "#fbbf24", "#34d399", "#60a5fa", "#c084fc"];
 pub const PLAYBACK_RATES: &[f64] = &[0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
@@ -44,6 +44,7 @@ pub struct RoomCtx {
     pub rtt_samples: StoredValue<Vec<(i64, i64)>, LocalStorage>,
     pub last_revision: RwSignal<u64>,
     pub drift_secs: RwSignal<Option<f64>>,
+    pub force_sync_next: RwSignal<bool>,
     pub ws_handle: StoredValue<Option<WebSocket>, LocalStorage>,
     pub sse_handle: StoredValue<Option<EventSource>, LocalStorage>,
     pub use_sse: RwSignal<bool>,
@@ -81,11 +82,9 @@ pub struct RoomCtx {
     pub lock_timer: StoredValue<Option<TimeoutHandle>, LocalStorage>,
     pub hud_timer: StoredValue<Option<TimeoutHandle>, LocalStorage>,
 
-    // Quality / CDN selectors & BSB SponsorBlock
+    // Quality selector & BSB SponsorBlock
     pub qualities: RwSignal<Vec<MediaQualityOption>>,
     pub active_qn: RwSignal<Option<u32>>,
-    pub cdns: RwSignal<Vec<MediaCdnOption>>,
-    pub active_cdn: RwSignal<Option<String>>,
     pub sponsor_segments: RwSignal<Vec<BiliSponsorSegment>>,
     pub skipped_uuids: StoredValue<Vec<String>, LocalStorage>,
     pub skip_sponsor: RwSignal<bool>,
@@ -238,18 +237,9 @@ impl RoomCtx {
             .or_else(|| get_str(QN_KEY).and_then(|s| s.parse::<u32>().ok()))
     }
 
-    pub fn preferred_cdn(&self) -> Option<String> {
-        self.active_cdn.get_untracked().or_else(|| get_str(CDN_KEY))
-    }
-
     pub fn save_qn(&self, qn: u32) {
         self.active_qn.set(Some(qn));
         set_str(QN_KEY, &qn.to_string());
-    }
-
-    pub fn save_cdn(&self, cdn: &str) {
-        self.active_cdn.set(Some(cdn.to_string()));
-        set_str(CDN_KEY, cdn);
     }
 
     pub fn clear_idle_timer(&self) {
