@@ -21,6 +21,7 @@ use crate::dom;
 use crate::i18n::use_lang;
 use crate::icons::icon;
 use crate::modals::ShortcutsModal;
+use crate::mse;
 use crate::storage::{format_time, get_str, now_ms, set_str, SKIP_SPONSOR_KEY, THEATER_KEY, VOL_KEY};
 
 use self::add_media::AddMediaModal;
@@ -422,6 +423,7 @@ pub fn RoomView(
         close_transports(ctx);
         danmaku::destroy();
         audio::destroy();
+        mse::detach();
         bridge_destroy();
     });
 
@@ -659,6 +661,19 @@ pub fn RoomView(
                     {icon("link", true)}
                     <span>{move || lang.get().pick("邀请", "Share")}</span>
                 </button>
+                <Show when=move || ctx.current_media.get().is_some()>
+                    <button id="r-stop-media-btn" class="btn ghost sm" type="button"
+                            title=move || lang.get().pick("取消当前播放并置空房间", "Stop current playback and clear room")
+                            on:click=move |_| {
+                                ctx.send_ws(&WsClientMsg::SetMedia {
+                                    playlist_item_id: None,
+                                    media: None,
+                                });
+                            }>
+                        {icon("stop", true)}
+                        <span>{move || lang.get().pick("停止", "Stop")}</span>
+                    </button>
+                </Show>
             </div>
             <div class="statusbar">
                 <span class="ws-pill"

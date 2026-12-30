@@ -13,8 +13,8 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use velvet_common::{
     AppError, BrowseMediaQuery, BrowseMediaResponse, ContainerFormat, DanmakuListResponse,
-    PlaybackEngineHint, ProviderConfig, ProviderKind, ResolveMediaRequest, ResolveMediaResponse,
-    ResolvedMedia, SniffResult,
+    DashTrackInfo, DashTracksMeta, PlaybackEngineHint, ProviderConfig, ProviderKind,
+    ResolveMediaRequest, ResolveMediaResponse, ResolvedMedia, SniffResult,
 };
 use velvet_providers::{
     BiliResolveOutput, LocalProvider, RemuxOptions, build_dash_mpd, convert_srt_to_vtt,
@@ -239,6 +239,55 @@ pub async fn resolve_media(
                     None
                 };
 
+                let dash_tracks = if let (Some(v_init), Some(v_idx)) = (
+                    dash.video
+                        .init_range
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty()),
+                    dash.video
+                        .index_range
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty()),
+                ) {
+                    let audio_result = match (dash.audio.as_ref(), audio_proxy.as_deref()) {
+                        (Some(a), Some(a_url)) => {
+                            if let (Some(a_init), Some(a_idx)) = (
+                                a.init_range.as_deref().filter(|s| !s.trim().is_empty()),
+                                a.index_range.as_deref().filter(|s| !s.trim().is_empty()),
+                            ) {
+                                Some(Some(DashTrackInfo {
+                                    url: a_url.to_string(),
+                                    mime_type: a.mime_type.clone(),
+                                    codecs: a.codecs.clone(),
+                                    init_range: a_init.trim().to_string(),
+                                    index_range: a_idx.trim().to_string(),
+                                    width: None,
+                                    height: None,
+                                }))
+                            } else {
+                                None
+                            }
+                        }
+                        (None, _) => Some(None),
+                        (Some(_), None) => None,
+                    };
+                    audio_result.map(|audio| DashTracksMeta {
+                        video: DashTrackInfo {
+                            url: video_proxy.clone(),
+                            mime_type: dash.video.mime_type.clone(),
+                            codecs: dash.video.codecs.clone(),
+                            init_range: v_init.trim().to_string(),
+                            index_range: v_idx.trim().to_string(),
+                            width: dash.video.width,
+                            height: dash.video.height,
+                        },
+                        audio,
+                        duration_secs: dash.duration_secs,
+                    })
+                } else {
+                    None
+                };
+
                 let mpd_xml = build_dash_mpd(&dash, &video_proxy, audio_proxy.as_deref());
                 let mpd_tok = deterministic_media_token(
                     &req.target,
@@ -277,6 +326,7 @@ pub async fn resolve_media(
                         active_quality: Some(dash.active_quality),
                         cdns: dash.cdns,
                         active_cdn: Some(dash.active_cdn),
+                        dash_tracks,
                     },
                     media: None,
                 }));

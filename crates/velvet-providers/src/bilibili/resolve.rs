@@ -655,6 +655,7 @@ impl BilibiliProvider {
             active_quality: requested_qn,
             cdns,
             active_cdn: Some(selected_cdn.to_string()),
+            dash_tracks: None,
         }))
     }
 
@@ -686,6 +687,7 @@ impl BilibiliProvider {
                 active_quality: Some(dash.active_quality),
                 cdns: dash.cdns,
                 active_cdn: Some(dash.active_cdn),
+                dash_tracks: None,
             }),
         }
     }

@@ -642,6 +642,7 @@ impl AlistProvider {
             active_quality: None,
             cdns: Vec::new(),
             active_cdn: None,
+            dash_tracks: None,
         };
 
         self.link_cache.insert(cache_key, resolved.clone()).await;

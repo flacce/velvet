@@ -8,6 +8,8 @@ mod i18n;
 mod icons;
 mod lobby;
 mod modals;
+mod mse;
+mod mse_sidx;
 mod room;
 mod storage;
 

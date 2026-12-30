@@ -324,6 +324,35 @@ pub struct MediaCdnOption {
     pub label: String,
 }
 
+/// Single fragmented-MP4 (DASH) track descriptor for the pure-Rust WASM MSE player.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DashTrackInfo {
+    /// Proxied or signed edge URL serving the `.m4s` resource.
+    pub url: String,
+    /// Container MIME type (e.g. `"video/mp4"`, `"audio/mp4"`).
+    pub mime_type: String,
+    /// Codec string (e.g. `"avc1.640028"`, `"mp4a.40.2"`).
+    pub codecs: String,
+    /// Inclusive byte range of the initialization segment (e.g. `"0-999"`).
+    pub init_range: String,
+    /// Inclusive byte range of the `sidx` index box (e.g. `"1000-1999"`).
+    pub index_range: String,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+}
+
+/// Direct video/audio track metadata allowing `velvet-frontend` to play DASH
+/// streams via pure-Rust MSE without loading `dash.js`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DashTracksMeta {
+    pub video: DashTrackInfo,
+    #[serde(default)]
+    pub audio: Option<DashTrackInfo>,
+    pub duration_secs: f64,
+}
+
 /// Resolved playback target returned by a [`crate::MediaProvider`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ResolvedMedia {
@@ -360,6 +389,9 @@ pub struct ResolvedMedia {
     /// Currently selected CDN node ID when applicable.
     #[serde(default)]
     pub active_cdn: Option<String>,
+    /// Direct DASH track metadata for the pure-Rust WASM MSE player (`rust_mse`).
+    #[serde(default)]
+    pub dash_tracks: Option<DashTracksMeta>,
 }
 
 /// Playlist entry inside a room.

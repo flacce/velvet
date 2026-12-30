@@ -6,6 +6,7 @@ pub fn icon(name: &'static str, small: bool) -> impl IntoView {
         "film" => r#"<rect x="2" y="2" width="20" height="20" rx="2.5"/><path d="M7 2v20M17 2v20M2 12h20M2 7h5M2 17h5M17 7h5M17 17h5"/>"#,
         "play" => r#"<polygon points="6 4 20 12 6 20 6 4"/>"#,
         "pause" => r#"<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>"#,
+        "stop" => r#"<rect x="5" y="5" width="14" height="14" rx="2"/>"#,
         "rewind" => r#"<path d="M11 19l-9-7 9-7v14z"/><path d="M22 19l-9-7 9-7v14z"/>"#,
         "forward" => r#"<path d="M13 5l9 7-9 7V5z"/><path d="M2 5l9 7-9 7V5z"/>"#,
         "prev" => r#"<polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/>"#,

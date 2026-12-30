@@ -335,6 +335,19 @@ pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
                         {icon("plus", true)}
                         <span>{move || lang.get().pick("添加影片", "Add Media")}</span>
                     </button>
+                    <Show when=move || ctx.current_media.get().is_some() && !select_mode.get()>
+                        <button type="button" class="btn sm icon-btn ghost"
+                                title=move || lang.get().pick("取消当前播放", "Stop playback")
+                                aria-label=move || lang.get().pick("取消当前播放", "Stop playback")
+                                on:click=move |_| {
+                                    ctx.send_ws(&WsClientMsg::SetMedia {
+                                        playlist_item_id: None,
+                                        media: None,
+                                    });
+                                }>
+                            {icon("stop", true)}
+                        </button>
+                    </Show>
                     <button type="button"
                             class=move || if select_mode.get() { "btn sm outline" } else { "btn sm ghost" }
                             prop:disabled=move || ctx.playlist.get().is_empty() && !select_mode.get()

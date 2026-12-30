@@ -10,6 +10,7 @@ use crate::api;
 use crate::bridge::{bridge_attach, bridge_detach};
 use crate::danmaku;
 use crate::i18n::Lang;
+use crate::mse;
 use crate::storage::{get_token, now_ms, sse_url_for_room, ws_url_for_room};
 
 use super::state::{engine_hint_str, now_hhmm, video_el, with_suppress, ChatEntry, RoomCtx};
@@ -186,10 +187,18 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
     let Some(m) = media else {
         ctx.current_media.set(None);
         ctx.qualities.set(Vec::new());
+        ctx.active_qn.set(None);
         ctx.sponsor_segments.set(Vec::new());
         ctx.skipped_uuids.update_value(|v| v.clear());
         ctx.res_label.set(String::new());
+        ctx.current_time.set(0.0);
+        ctx.duration.set(0.0);
+        ctx.buffered_end.set(0.0);
+        ctx.drift_secs.set(None);
+        ctx.engine_hint.set("native".to_string());
         ctx.pending_seek.set(None);
+        danmaku::load(Vec::new());
+        mse::detach();
         bridge_detach();
         return;
     };
@@ -242,12 +251,66 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
                     None => m.source.clone(),
                 };
                 let hint = engine_hint_str(r.engine_hint);
-                ctx.engine_hint.set(hint.to_string());
                 ctx.qualities.set(r.qualities);
                 ctx.active_qn.set(r.active_quality);
 
                 let subs_json = serde_json::to_string(&r.subtitles).unwrap_or_else(|_| "[]".to_string());
-                bridge_attach(&stream_url, hint, &subs_json).await;
+                let mut used_rust_mse = false;
+                if let Some(dash_tracks) = r.dash_tracks.as_ref()
+                    && let Some(v) = video_el()
+                {
+                    // Tear down any active JS MSE player (hls.js / mpegts.js / dash.js) first.
+                    bridge_detach();
+                    let fb_url = stream_url.clone();
+                    let fb_hint = hint.to_string();
+                    let fb_subs = subs_json.clone();
+                    let on_fallback = std::rc::Rc::new(move |reason: String| {
+                        web_sys::console::warn_1(
+                            &format!("[rust_mse] falling back to {fb_hint}: {reason}").into(),
+                        );
+                        let url = fb_url.clone();
+                        let h = fb_hint.clone();
+                        let s = fb_subs.clone();
+                        spawn_local(async move {
+                            if ctx.attach_gen.get_untracked() != my_gen {
+                                return;
+                            }
+                            mse::detach();
+                            ctx.engine_hint.set(h.clone());
+                            bridge_attach(&url, &h, &s).await;
+                            if ctx.attach_gen.get_untracked() != my_gen {
+                                return;
+                            }
+                            if let Some(v) = video_el()
+                                && v.ready_state() >= 1
+                            {
+                                ctx.media_ready.set(true);
+                                reconcile_playback(ctx);
+                            }
+                        });
+                    });
+                    let on_error = std::rc::Rc::new(move |msg: String| {
+                        if ctx.attach_gen.get_untracked() == my_gen {
+                            ctx.toast.run((msg, true));
+                        }
+                    });
+                    match mse::attach(&v, dash_tracks, &r.subtitles, keep_pos, on_fallback, on_error) {
+                        Ok(()) => {
+                            ctx.engine_hint.set("rust_mse".to_string());
+                            used_rust_mse = true;
+                        }
+                        Err(reason) => {
+                            web_sys::console::warn_1(
+                                &format!("[rust_mse] attach skipped, using {hint}: {reason}").into(),
+                            );
+                        }
+                    }
+                }
+                if !used_rust_mse {
+                    mse::detach();
+                    ctx.engine_hint.set(hint.to_string());
+                    bridge_attach(&stream_url, hint, &subs_json).await;
+                }
                 if ctx.attach_gen.get_untracked() != my_gen {
                     return;
                 }

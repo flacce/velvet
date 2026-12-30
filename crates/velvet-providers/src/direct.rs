@@ -120,6 +120,7 @@ impl DirectProvider {
             active_quality: None,
             cdns: Vec::new(),
             active_cdn: None,
+            dash_tracks: None,
         })
     }
 }
