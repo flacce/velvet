@@ -34,11 +34,23 @@ const RETRYABLE_STATUSES = new Set([403, 404, 500, 502, 503, 504]);
 const FALLBACK_SECRET = "";
 
 function getSecret(env) {
-  if (env && typeof env.VELVET_EDGE_PROXY_SECRET === "string" && env.VELVET_EDGE_PROXY_SECRET) {
-    return env.VELVET_EDGE_PROXY_SECRET;
-  }
-  if (typeof globalThis.VELVET_EDGE_PROXY_SECRET === "string" && globalThis.VELVET_EDGE_PROXY_SECRET) {
-    return globalThis.VELVET_EDGE_PROXY_SECRET;
+  const sources = [
+    env,
+    typeof globalThis.env === "object" ? globalThis.env : null,
+    typeof globalThis.process !== "undefined" && globalThis.process && globalThis.process.env
+      ? globalThis.process.env
+      : null,
+    globalThis,
+  ];
+  for (const src of sources) {
+    if (!src) continue;
+    if (typeof src.VELVET_EDGE_PROXY_SECRET === "string" && src.VELVET_EDGE_PROXY_SECRET) {
+      return src.VELVET_EDGE_PROXY_SECRET.trim();
+    }
+    if (typeof src.get === "function") {
+      const val = src.get("VELVET_EDGE_PROXY_SECRET");
+      if (typeof val === "string" && val) return val.trim();
+    }
   }
   return FALLBACK_SECRET;
 }
@@ -264,7 +276,7 @@ async function handleRequest(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
-    return handleRequest(request, env);
+  async fetch(request, context, env) {
+    return handleRequest(request, env || context);
   },
 };
