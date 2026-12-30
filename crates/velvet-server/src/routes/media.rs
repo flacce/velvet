@@ -365,6 +365,7 @@ pub async fn resolve_media(
         && is_quark_edge_url(raw_url)
     {
         resolved.url = Some(edge.sign_url(raw_url, None));
+        resolved.use_proxy = false;
     } else if resolved.local_path.is_some() || resolved.use_proxy || !resolved.headers.is_empty() {
         resolved.url = Some(format!("/api/media/stream?{qs}"));
     }
