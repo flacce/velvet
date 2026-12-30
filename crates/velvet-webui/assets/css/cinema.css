@@ -350,13 +350,13 @@ body:has(.stage.web-fs) { overflow: hidden; overscroll-behavior: none; }
   .room-title-row .btn span { display: none; }
   .statusbar {
     flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; max-width: 100%; gap: 5px;
-    padding-right: 18px;
-    -webkit-mask-image: linear-gradient(to right, #000 88%, transparent 100%);
-    mask-image: linear-gradient(to right, #000 88%, transparent 100%);
+    padding-right: 12px;
+    -webkit-mask-image: linear-gradient(to right, #000 94%, transparent 100%);
+    mask-image: linear-gradient(to right, #000 94%, transparent 100%);
   }
   .statusbar::-webkit-scrollbar { display: none; }
   .statusbar > * { flex-shrink: 0; }
-  .quality-select { max-width: 124px; font-size: 11px; padding: 2px 7px; }
+  .quality-select { max-width: 140px; min-height: 26px; font-size: 12px; padding: 2px 8px; }
   #r-shortcuts-btn { display: none; }
   .stage { border-radius: 12px; touch-action: pan-y; overscroll-behavior-x: none; }
   .stage-hud { padding: 8px 14px; font-size: 13px; }

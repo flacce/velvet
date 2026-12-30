@@ -433,7 +433,7 @@ impl BilibiliProvider {
             .filter(|id| BILI_CDNS.iter().any(|(known, _, _)| known == id))
             .unwrap_or("backupUrl");
         let cdns = bili_cdn_options();
-        let target_qn = requested_qn.unwrap_or(if has_cookie { 116 } else { 80 });
+        let target_qn = requested_qn.unwrap_or(if has_cookie { 120 } else { 80 });
         let title = if view.title.is_empty() {
             None
         } else {
@@ -474,10 +474,7 @@ impl BilibiliProvider {
             {
                 req_id
             } else {
-                ids.iter()
-                    .copied()
-                    .find(|&qid| qid <= 116)
-                    .unwrap_or(ids[0])
+                ids[0]
             };
 
             if let Some(v_stream) = pick_preferred_dash_stream(&dash.video, active_quality) {

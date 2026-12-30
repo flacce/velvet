@@ -680,15 +680,9 @@ pub fn RoomView(
                         None => "RTT -- ↻".to_string(),
                     }}
                 </button>
-                <span class="badge">{move || match ctx.drift_secs.get() {
-                    Some(d) => format!("Drift {d:+.2}s"),
-                    None => "Drift --".to_string(),
-                }}</span>
-                <Show when=move || !ctx.res_label.get().is_empty()>
-                    <span class="badge">{move || ctx.res_label.get()}</span>
-                </Show>
                 <Show when=move || !ctx.qualities.get().is_empty()>
                     <select class="quality-select"
+                            aria-label=move || lang.get().pick("清晰度", "Quality")
                             prop:value=move || ctx.active_qn.get().map(|q| q.to_string()).unwrap_or_default()
                             on:change=move |ev| {
                                 if let Ok(qn) = event_target_value(&ev).parse::<u32>() {
@@ -701,6 +695,13 @@ pub fn RoomView(
                             <option value=q.id.to_string()>{q.label}</option>
                         } />
                     </select>
+                </Show>
+                <span class="badge">{move || match ctx.drift_secs.get() {
+                    Some(d) => format!("Drift {d:+.2}s"),
+                    None => "Drift --".to_string(),
+                }}</span>
+                <Show when=move || !ctx.res_label.get().is_empty()>
+                    <span class="badge">{move || ctx.res_label.get()}</span>
                 </Show>
                 <span class="badge eng">{move || ctx.engine_hint.get()}</span>
                 <button id="r-shortcuts-btn" class="btn ghost sm icon-pill" type="button" on:click=move |_| ctx.show_shortcuts.set(true)>
