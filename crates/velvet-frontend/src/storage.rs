@@ -3,11 +3,9 @@ use web_sys::{Storage, Window};
 pub const TOKEN_KEY: &str = "velvet_token";
 pub const LANG_KEY: &str = "velvet_lang";
 pub const QN_KEY: &str = "velvet_bili_qn";
-pub const CDN_KEY: &str = "velvet_bili_cdn";
 pub const VOL_KEY: &str = "velvet_volume";
 pub const THEATER_KEY: &str = "velvet_theater";
 pub const BILI_BROWSE_PID_KEY: &str = "velvet_bili_browse_pid";
-pub const BILI_PLAY_PID_KEY: &str = "velvet_bili_play_pid";
 pub const SKIP_SPONSOR_KEY: &str = "velvet_skip_sponsor";
 
 pub fn window() -> Option<Window> {

@@ -32,12 +32,10 @@ jobs:
           node-version: "27"
           allow-alpha: true
 
-      - name: Check WebUI JS syntax
+      - name: Check Edge Proxy JS syntax
         run: |
           node --version
-          for f in crates/velvet-webui/assets/js/*.js crates/velvet-frontend/media_bridge.js; do
-            node --check "$f"
-          done
+          node --check edge/media-proxy.js
 
       - name: Install Nightly Rust
         uses: dtolnay/rust-toolchain@nightly
@@ -111,7 +109,6 @@ jobs:
           retention-days: 1
           path: |
             crates/velvet-frontend/dist/index.html
-            crates/velvet-frontend/dist/media_bridge.js
             crates/velvet-frontend/dist/velvet-frontend-*.js
             crates/velvet-frontend/dist/velvet-frontend-*.wasm
 
@@ -142,7 +139,6 @@ jobs:
         run: |
           rm -f crates/velvet-webui/assets/*.wasm crates/velvet-webui/assets/velvet-frontend-*.js
           cp crates/velvet-frontend/dist/index.html crates/velvet-webui/assets/index.html
-          cp crates/velvet-frontend/dist/media_bridge.js crates/velvet-webui/assets/media_bridge.js
           cp crates/velvet-frontend/dist/velvet-frontend-*.js crates/velvet-webui/assets/
           cp crates/velvet-frontend/dist/velvet-frontend-*.wasm crates/velvet-webui/assets/
           ls -lh crates/velvet-webui/assets/

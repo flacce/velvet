@@ -597,7 +597,7 @@ async fn run_track_pump(session: Rc<MseSession>, track: Rc<TrackRuntime>, ahead_
                 session.trigger_fallback(format!("MSE buffer eviction failed: {err}"));
                 break;
             }
-            sleep_ms(POLL_INTERVAL_MS).await;
+            let _ = sleep_ms(POLL_INTERVAL_MS).await;
             continue;
         }
         if !session.is_alive() {
@@ -610,19 +610,19 @@ async fn run_track_pump(session: Rc<MseSession>, track: Rc<TrackRuntime>, ahead_
                 session.set_track_ended(track.is_audio, true);
                 session.maybe_end_of_stream();
             }
-            sleep_ms(POLL_INTERVAL_MS).await;
+            let _ = sleep_ms(POLL_INTERVAL_MS).await;
             continue;
         }
 
         if !session.streaming_allowed.get() {
-            sleep_ms(POLL_INTERVAL_MS).await;
+            let _ = sleep_ms(POLL_INTERVAL_MS).await;
             continue;
         }
 
         if let Some(buf_end) = buffered_end_covering(&track.sb, buffer_anchor)
             && buf_end - buffer_anchor >= ahead_target
         {
-            sleep_ms(POLL_INTERVAL_MS).await;
+            let _ = sleep_ms(POLL_INTERVAL_MS).await;
             continue;
         }
 
@@ -651,7 +651,7 @@ async fn run_track_pump(session: Rc<MseSession>, track: Rc<TrackRuntime>, ahead_
                     break;
                 }
                 let backoff = (RETRY_DELAY_MS << consecutive_errors.min(3)).min(4_000);
-                sleep_ms(backoff).await;
+                let _ = sleep_ms(backoff).await;
                 continue;
             }
         };
@@ -683,7 +683,7 @@ async fn run_track_pump(session: Rc<MseSession>, track: Rc<TrackRuntime>, ahead_
                     break;
                 }
                 let backoff = (RETRY_DELAY_MS << consecutive_errors.min(3)).min(4_000);
-                sleep_ms(backoff).await;
+                let _ = sleep_ms(backoff).await;
             }
         }
     }
@@ -720,7 +720,7 @@ async fn fetch_segment_with_retry(
             Err(err) => {
                 last_err = err;
                 if attempt + 1 < MAX_FETCH_ATTEMPTS {
-                    sleep_ms(RETRY_DELAY_MS).await;
+                    let _ = sleep_ms(RETRY_DELAY_MS).await;
                 }
             }
         }
@@ -741,7 +741,7 @@ async fn resolve_or_retry(
             if !session.is_alive() {
                 return Err(first_err);
             }
-            sleep_ms(RETRY_DELAY_MS).await;
+            let _ = sleep_ms(RETRY_DELAY_MS).await;
             if !session.is_alive() {
                 return Err(first_err);
             }

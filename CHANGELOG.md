@@ -34,6 +34,10 @@ All notable changes to **Velvet** will be documented in this file.
   - Cleared `bili_default_play_provider_id` and invalidated `resolve_cache` on the server when the global default Bilibili provider is deleted.
 
 ### Changed
+- **Pure-Rust media bridge & zero-warning frontend**:
+  - Replaced legacy `media_bridge.js` and `crates/velvet-webui/assets/js/player.js` with pure-Rust/WASM [`crates/velvet-frontend/src/bridge.rs`](crates/velvet-frontend/src/bridge.rs) (lazy vendor loading, `<track>` subtitles, `dash.js` error events, generational detach cancellation), removing the extra boot script request and bringing Velvet itself to **95.12% Rust** (0 bytes of app JS; **94.17%** including `edge/media-proxy.js`).
+  - Removed unused `CDN_KEY` / `BILI_PLAY_PID_KEY` constants in `velvet-frontend/src/storage.rs` and handled all `sleep_ms` `Result`s in `velvet-frontend/src/mse.rs` for zero frontend compiler warnings.
+  - Updated `velvet-webui` tests, `README.md`, and `.github/workflows/ci-release.yml` accordingly.
 - **Admin, accounts & providers modal polish**: Split `ProvidersModal` into 3 tabs (`Bilibili`, `AList / OpenList`, `Local / Direct`) with one-click global default playback selection and PiliPlus multi-account JSON import; upgraded `UsersModal` with system settings summary, online session badges, nickname display, and two-step delete confirmation; replaced the local-only playback account dropdown in `BiliFeedPanel` with a global default indicator.
 - **Mobile danmaku dock icon**: Replaced the plain-text mobile danmaku toggle with matching `dm-on`/`dm-off` line SVG icons styled in the Aurora Teal-Cyan palette.
 - **Default 4K quality & mobile selector placement**: Raised default Bilibili DASH quality target from `116` (1080p60) to `120` (4K) without capping auto-selection below 4K, moved `.quality-select` forward in `.statusbar` before `Drift`/resolution badges, and improved mobile tap comfort.
