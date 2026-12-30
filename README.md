@@ -81,7 +81,20 @@ On Tencent EdgeOne / Cloudflare, enable **WebSocket** in the domain settings for
 
 ## Edge Media Proxy (Zero Home Upload)
 
-To offload Bilibili DASH video/audio streaming from the home server to an edge node (e.g., Alibaba Cloud ESA Edge Routine), deploy [`edge/media-proxy.js`](edge/media-proxy.js) on a route such as `https://your-domain/edge/media` with the shared secret `VELVET_EDGE_PROXY_SECRET`, then configure the backend environment:
+To offload Bilibili DASH video/audio streaming from the home server to an edge node (e.g., Alibaba Cloud ESA Edge Routine), deploy [`edge/media-proxy.js`](edge/media-proxy.js) using [`edge/esa.jsonc`](edge/esa.jsonc):
+
+```bash
+cd edge
+esa-cli deploy --environment production --name velvet-media-proxy --no-bundle ./media-proxy.js
+esa-cli secret put VELVET_EDGE_PROXY_SECRET -e production -n velvet-media-proxy --stdin
+esa-cli route add "your-domain/edge/media*" your-site
+# Redeploy to bind the latest secret snapshot to production
+esa-cli deploy --environment production --name velvet-media-proxy --no-bundle ./media-proxy.js
+```
+
+> Note: Alibaba Cloud ESA Edge Routine passes `env` as the **third** argument (`fetch(request, context, env)`), unlike Cloudflare Workers.
+
+Then configure the backend environment (e.g., via a systemd drop-in):
 
 - `VELVET_EDGE_PROXY_URL` — Public URL of the deployed Edge Routine (e.g., `https://t1.example.com/edge/media`).
 - `VELVET_EDGE_PROXY_SECRET` — Shared HMAC-SHA256 secret matching the Edge Routine secret.

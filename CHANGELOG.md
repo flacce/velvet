@@ -5,7 +5,7 @@ All notable changes to **Velvet** will be documented in this file.
 ## [Unreleased]
 
 ### Added
-- **ESA Edge Media Proxy**: Added [`edge/media-proxy.js`](edge/media-proxy.js) (Alibaba Cloud ESA Edge Routine) with constant-time HMAC-SHA256 verification, host allowlist, fallback CDN retry, streaming `Range`/`206` pass-through, and forced `Cache-Control: public, max-age=1800`; added optional `VELVET_EDGE_PROXY_URL` / `VELVET_EDGE_PROXY_SECRET` signing in `velvet-server` with RFC 4231 unit tests.
+- **ESA Edge Media Proxy**: Added [`edge/media-proxy.js`](edge/media-proxy.js) and [`edge/esa.jsonc`](edge/esa.jsonc) (Alibaba Cloud ESA Edge Routine using the 3-argument `fetch(request, context, env)` signature) with constant-time HMAC-SHA256 verification, host allowlist, fallback CDN retry, streaming `Range`/`206` pass-through, and forced `Cache-Control: public, max-age=1800`; added optional `VELVET_EDGE_PROXY_URL` / `VELVET_EDGE_PROXY_SECRET` signing in `velvet-server` with RFC 4231 unit tests.
 - **Batch playlist delete API**: Added atomic `POST /api/rooms/{id}/playlist/batch-delete` backed by a single SQLite transaction (chunked at 500 IDs) and wired it into the frontend multi-select bar.
 - **Mobile & iOS resilience**: Added muted-sync fallback on autoplay block, `visibilitychange` `AudioContext` resume, web-fullscreen background scroll lock, PWA `manifest.json`, playlist group auto-expand, and feed cover error fallback.
 - **Frontend `dom.rs` helper**: Centralized browser capability `Reflect` helpers (fullscreen, orientation lock, PiP, focus) and replaced bare HUD `set_timeout` with a cancelable timer handle.
