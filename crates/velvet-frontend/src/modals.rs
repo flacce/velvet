@@ -36,7 +36,11 @@ pub fn ChangePasswordModal(
     };
 
     view! {
-        <div class="overlay">
+        <div class="overlay" on:click=move |ev| {
+            if ev.target().is_some_and(|t| t == ev.current_target().unwrap()) {
+                on_close.run(());
+            }
+        }>
             <form class="card modal" on:submit=submit>
                 <div class="modal-head">
                     <h3>{move || lang.get().pick("修改密码", "Change Password")}</h3>
@@ -133,7 +137,11 @@ pub fn ProvidersModal(
     };
 
     view! {
-        <div class="overlay">
+        <div class="overlay" on:click=move |ev| {
+            if ev.target().is_some_and(|t| t == ev.current_target().unwrap()) {
+                on_close.run(());
+            }
+        }>
             <div class="card modal wide">
                 <div class="modal-head">
                     <h3>{move || lang.get().pick("片源管理", "Media Providers")}</h3>
@@ -263,7 +271,11 @@ pub fn UsersModal(
     };
 
     view! {
-        <div class="overlay">
+        <div class="overlay" on:click=move |ev| {
+            if ev.target().is_some_and(|t| t == ev.current_target().unwrap()) {
+                on_close.run(());
+            }
+        }>
             <div class="card modal wide">
                 <div class="modal-head">
                     <h3>{move || lang.get().pick("账号管理", "Account Management")}</h3>

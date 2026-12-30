@@ -155,11 +155,13 @@ pub fn BiliFeedPanel(
                         key=|it| it.bvid.clone()
                         children=move |it| {
                             let req_item = it.clone();
+                            let cover_url = it.cover.clone().filter(|s| !s.is_empty());
+                            let title_text = it.title.clone();
                             let dur_txt = it.duration_secs.map(format_time).unwrap_or_default();
                             let prog_txt = it.progress_secs.map(|p| format!(" · 已看 {}", format_time(p))).unwrap_or_default();
                             let owner = it.owner_name.clone().unwrap_or_default();
                             view! {
-                                <li class="click" on:click=move |_| {
+                                <li class="click feed-item" on:click=move |_| {
                                     if is_history
                                         && let Some(cb) = on_history_progress
                                         && let Some(pos) = req_item.progress_secs
@@ -179,8 +181,16 @@ pub fn BiliFeedPanel(
                                         subtitles: Vec::new(),
                                     });
                                 }>
+                                    {match cover_url {
+                                        Some(src) => view! {
+                                            <img class="feed-thumb" src=src alt="" loading="lazy" referrerpolicy="no-referrer" />
+                                        }.into_any(),
+                                        None => view! {
+                                            <span class="feed-thumb feed-thumb-ph">"B"</span>
+                                        }.into_any(),
+                                    }}
                                     <span class="grow" style="overflow:hidden">
-                                        <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{it.title}</div>
+                                        <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{title_text}</div>
                                         <small class="hint">{format!("{owner} · {dur_txt}{prog_txt}")}</small>
                                     </span>
                                 </li>

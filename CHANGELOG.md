@@ -7,6 +7,7 @@ All notable changes to **Velvet** will be documented in this file.
 ### Added
 - **Mobile web UX**: CSS web-fullscreen fallback (preserves danmaku and controls on iOS Safari) with orientation lock, landscape short-screen layout, adaptive danmaku sizing, larger dock touch targets, and chat input scoped to the Chat tab.
 - **Playlist batch delete**: Multi-select mode with item/group checkboxes, select-all, and sequential delete.
+- **Player shortcuts & feed covers**: Bound all remaining keyboard shortcuts (`←/→`, `J/L`, `↑/↓`, `M`, `D`, `C`, `P`, `[ / ]`, `0–9`), added lazy 16:9 cover thumbnails to Bilibili feed lists, unified overlay click-to-close across modals, and fixed the 4-tab picker grid layout.
 - **WS auto-reconnect**: Exponential backoff (`1s → 2s → 4s → 8s → 15s max`) with stale-socket generation guards, unmount cleanup, and `RequestState` resync on reconnect.
 - **SponsorBlock scrub-rail markers**: Renders BSB segments directly on `.scrub-rail` with reactive percentage positioning, category coloring, and time-range tooltips.
 - **Bilibili history resume pill**: Shows a one-click dismissible resume prompt when loading a history item with `progress_secs > 10`.

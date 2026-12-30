@@ -230,13 +230,17 @@ pub fn AddMediaModal(ctx: RoomCtx) -> impl IntoView {
     };
 
     view! {
-        <div class="overlay">
+        <div class="overlay" on:click=move |ev| {
+            if ev.target().is_some_and(|t| t == ev.current_target().unwrap()) {
+                ctx.show_add_media.set(false);
+            }
+        }>
             <div class="card modal" style="max-width:620px;width:92vw">
                 <div class="modal-head">
                     <h3>{move || lang.get().pick("添加影片到播放列表", "Add Media to Playlist")}</h3>
                     <button class="btn icon-btn ghost" type="button" on:click=move |_| ctx.show_add_media.set(false)>{icon("close", true)}</button>
                 </div>
-                <div class="tabs" style="margin-bottom:12px">
+                <div class="tabs tabs-4" style="margin-bottom:12px">
                     <button type="button" class:active=move || mode.get() == "rcmd" on:click=move |_| mode.set("rcmd")>
                         {move || lang.get().pick("B站推荐", "Recommended")}
                     </button>

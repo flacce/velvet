@@ -20,12 +20,12 @@ use crate::danmaku;
 use crate::i18n::use_lang;
 use crate::icons::icon;
 use crate::modals::ShortcutsModal;
-use crate::storage::{format_time, get_str, now_ms, SKIP_SPONSOR_KEY, THEATER_KEY, VOL_KEY};
+use crate::storage::{format_time, get_str, now_ms, set_str, SKIP_SPONSOR_KEY, THEATER_KEY, VOL_KEY};
 
 use self::add_media::AddMediaModal;
 use self::player::{ComposerBar, PlayerDock};
 use self::sidebar::Sidebar;
-use self::state::{video_el, ChatEntry, RoomCtx};
+use self::state::{video_el, with_suppress, ChatEntry, RoomCtx};
 use self::ws::{
     clear_reconnect_timer, close_transports, connect_ws, load_media, manual_toggle_play,
     reconcile_playback,
@@ -188,6 +188,42 @@ pub fn RoomView(
     let single_tap_timer = StoredValue::new_local(None::<TimeoutHandle>);
 
     // Keyboard shortcuts
+    let seek_to = move |pos: f64| {
+        let Some(v) = video_el() else { return };
+        let dur = v.duration();
+        let clamped = if dur.is_finite() && dur > 0.0 {
+            pos.clamp(0.0, dur)
+        } else {
+            pos.max(0.0)
+        };
+        with_suppress(ctx, || v.set_current_time(clamped));
+        ctx.current_time.set(clamped);
+        ctx.playback_state.update(|st| {
+            st.position_secs = clamped;
+            st.updated_at_ms = now_ms() + ctx.clock_offset_ms.get_untracked();
+        });
+        ctx.send_ws(&WsClientMsg::Seek { position_secs: clamped });
+        ctx.show_hud(format_time(clamped));
+        ctx.wake_controls();
+    };
+    let seek_by = move |delta: f64| {
+        let Some(v) = video_el() else { return };
+        let target = v.current_time() + delta;
+        seek_to(target);
+        let sign = if delta >= 0.0 { "+" } else { "" };
+        ctx.show_hud(format!("{sign}{:.0}s · {}", delta, format_time(ctx.current_time.get_untracked())));
+    };
+    let adjust_vol = move |delta: f64| {
+        let next = (ctx.volume.get_untracked() + delta).clamp(0.0, 1.0);
+        ctx.volume.set(next);
+        ctx.muted.set(next == 0.0);
+        set_str(VOL_KEY, &format!("{next:.2}"));
+        if let Some(v) = video_el() {
+            v.set_volume(next);
+            v.set_muted(next == 0.0);
+        }
+        ctx.show_hud(format!("{} {:.0}%", lang.get_untracked().pick("音量", "Volume"), next * 100.0));
+    };
     let key_cb = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |ev: web_sys::KeyboardEvent| {
         if let Some(target) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) {
             let tag = target.tag_name().to_ascii_lowercase();
@@ -195,24 +231,85 @@ pub fn RoomView(
                 return;
             }
         }
-        match ev.key().as_str() {
+        if ev.ctrl_key() || ev.meta_key() || ev.alt_key() {
+            return;
+        }
+        let key = ev.key();
+        match key.as_str() {
+            "Escape" => {
+                if ctx.show_add_media.get_untracked() {
+                    ctx.show_add_media.set(false);
+                } else if ctx.show_shortcuts.get_untracked() {
+                    ctx.show_shortcuts.set(false);
+                } else if ctx.web_fullscreen.get_untracked() {
+                    ctx.web_fullscreen.set(false);
+                    state::unlock_screen_orientation();
+                }
+            }
             " " | "k" | "K" => {
                 ev.prevent_default();
                 if ctx.controls_locked.get_untracked() {
                     ctx.flash_lock_hint();
                     return;
                 }
-                manual_toggle_play(ctx, lang.get_untracked(), false);
+                manual_toggle_play(ctx, lang.get_untracked(), true);
                 ctx.wake_controls();
+            }
+            "ArrowLeft" => {
+                ev.prevent_default();
+                if ctx.controls_locked.get_untracked() {
+                    ctx.flash_lock_hint();
+                    return;
+                }
+                seek_by(-5.0);
+            }
+            "ArrowRight" => {
+                ev.prevent_default();
+                if ctx.controls_locked.get_untracked() {
+                    ctx.flash_lock_hint();
+                    return;
+                }
+                seek_by(5.0);
+            }
+            "j" | "J" => {
+                if ctx.controls_locked.get_untracked() {
+                    ctx.flash_lock_hint();
+                    return;
+                }
+                seek_by(-10.0);
+            }
+            "l" | "L" => {
+                if ctx.controls_locked.get_untracked() {
+                    ctx.flash_lock_hint();
+                    return;
+                }
+                seek_by(10.0);
+            }
+            "ArrowUp" => {
+                ev.prevent_default();
+                adjust_vol(0.05);
+            }
+            "ArrowDown" => {
+                ev.prevent_default();
+                adjust_vol(-0.05);
+            }
+            "m" | "M" => {
+                let next = !ctx.muted.get_untracked();
+                ctx.muted.set(next);
+                if let Some(v) = video_el() {
+                    v.set_muted(next);
+                }
+                ctx.show_hud(
+                    if next {
+                        lang.get_untracked().pick("🔇 静音", "🔇 Muted")
+                    } else {
+                        lang.get_untracked().pick("🔊 取消静音", "🔊 Unmuted")
+                    }
+                    .to_string(),
+                );
             }
             "f" | "F" => {
                 ctx.toggle_fullscreen();
-            }
-            "Escape" => {
-                if ctx.web_fullscreen.get_untracked() {
-                    ctx.web_fullscreen.set(false);
-                    state::unlock_screen_orientation();
-                }
             }
             "t" | "T" => {
                 if ctx.controls_locked.get_untracked() {
@@ -220,6 +317,72 @@ pub fn RoomView(
                     return;
                 }
                 ctx.theater.update(|v| *v = !*v);
+            }
+            "d" | "D" => {
+                let next = !ctx.dm_enabled.get_untracked();
+                ctx.dm_enabled.set(next);
+                danmaku::set_enabled(next);
+                ctx.show_hud(
+                    if next {
+                        lang.get_untracked().pick("弹幕已开启", "Danmaku On")
+                    } else {
+                        lang.get_untracked().pick("弹幕已关闭", "Danmaku Off")
+                    }
+                    .to_string(),
+                );
+            }
+            "c" | "C" => {
+                ev.prevent_default();
+                if let Some(el) = web_sys::window()
+                    .and_then(|w| w.document())
+                    .and_then(|d| d.get_element_by_id("dm-input"))
+                    .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+                {
+                    let _ = el.focus();
+                }
+            }
+            "p" | "P" => {
+                if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+                    let pip_el = js_sys::Reflect::get(&doc, &"pictureInPictureElement".into())
+                        .ok()
+                        .filter(|v| !v.is_null() && !v.is_undefined());
+                    if pip_el.is_some() {
+                        if let Ok(exit_fn) = js_sys::Reflect::get(&doc, &"exitPictureInPicture".into())
+                            && let Some(f) = exit_fn.dyn_ref::<js_sys::Function>()
+                        {
+                            let _ = f.call0(&doc);
+                        }
+                    } else if let Some(v) = video_el()
+                        && let Ok(req_fn) = js_sys::Reflect::get(&v, &"requestPictureInPicture".into())
+                        && let Some(f) = req_fn.dyn_ref::<js_sys::Function>()
+                    {
+                        let _ = f.call0(&v);
+                    }
+                }
+            }
+            "[" | "]" => {
+                let delta = if key == "]" { 0.25 } else { -0.25 };
+                let next = ((ctx.rate.get_untracked() + delta) * 4.0).round() / 4.0;
+                let next = next.clamp(0.25, 4.0);
+                ctx.rate.set(next);
+                if let Some(v) = video_el() {
+                    v.set_playback_rate(next);
+                }
+                ctx.send_ws(&WsClientMsg::SetRate { playback_rate: next });
+                ctx.show_hud(format!("{next:.2}×"));
+            }
+            s if s.len() == 1 && s.as_bytes()[0].is_ascii_digit() => {
+                if ctx.controls_locked.get_untracked() {
+                    ctx.flash_lock_hint();
+                    return;
+                }
+                if let Some(v) = video_el() {
+                    let dur = v.duration();
+                    if dur.is_finite() && dur > 0.0 {
+                        let digit = (s.as_bytes()[0] - b'0') as f64;
+                        seek_to(dur * (digit / 10.0));
+                    }
+                }
             }
             "?" => ctx.show_shortcuts.update(|v| *v = !*v),
             _ => {}
