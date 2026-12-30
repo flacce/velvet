@@ -1,0 +1,4 @@
+{
+  "name": "velvet-media-proxy",
+  "entry": "./media-proxy.js"
+}
