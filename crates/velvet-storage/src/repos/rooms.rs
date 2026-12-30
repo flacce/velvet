@@ -411,9 +411,9 @@ impl Storage {
         let mut deleted_total = 0usize;
 
         for chunk in item_ids.chunks(500) {
-            let mut del_qb: sqlx::QueryBuilder<'_, sqlx::Sqlite> =
+            let mut del_qb: sqlx::QueryBuilder<sqlx::Sqlite> =
                 sqlx::QueryBuilder::new("DELETE FROM playlist_items WHERE room_id = ");
-            del_qb.push_bind(&room_id_str);
+            del_qb.push_bind(room_id_str.clone());
             del_qb.push(" AND id IN (");
             let mut del_sep = del_qb.separated(", ");
             for id in chunk {
@@ -428,12 +428,12 @@ impl Storage {
             deleted_total += res.rows_affected() as usize;
 
             if res.rows_affected() > 0 {
-                let mut upd_qb: sqlx::QueryBuilder<'_, sqlx::Sqlite> = sqlx::QueryBuilder::new(
+                let mut upd_qb: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new(
                     "UPDATE rooms SET current_media_id = NULL, updated_at = ",
                 );
-                upd_qb.push_bind(&now_str);
+                upd_qb.push_bind(now_str.clone());
                 upd_qb.push(" WHERE id = ");
-                upd_qb.push_bind(&room_id_str);
+                upd_qb.push_bind(room_id_str.clone());
                 upd_qb.push(" AND current_media_id IN (");
                 let mut upd_sep = upd_qb.separated(", ");
                 for id in chunk {
