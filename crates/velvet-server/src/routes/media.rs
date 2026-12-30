@@ -358,6 +358,13 @@ pub async fn resolve_media(
     if resolved.sniff.needs_remux {
         resolved.url = Some(format!("/api/media/remux?{qs}"));
         resolved.engine_hint = PlaybackEngineHint::Native;
+    } else if cfg.kind == ProviderKind::Alist
+        && resolved.headers.is_empty()
+        && let Some(ref edge) = state.edge_proxy
+        && let Some(ref raw_url) = resolved.url
+        && is_quark_edge_url(raw_url)
+    {
+        resolved.url = Some(edge.sign_url(raw_url, None));
     } else if resolved.local_path.is_some() || resolved.use_proxy || !resolved.headers.is_empty() {
         resolved.url = Some(format!("/api/media/stream?{qs}"));
     }
@@ -565,6 +572,18 @@ async fn load_local_subtitle(cfg: &ProviderConfig, target: &str) -> Result<Strin
     } else {
         extract_subtitle_vtt(&path.to_string_lossy(), 0, &BTreeMap::new()).await
     }
+}
+
+fn is_quark_edge_url(raw: &str) -> bool {
+    url::Url::parse(raw)
+        .ok()
+        .is_some_and(|u| {
+            matches!(u.scheme(), "https" | "http")
+                && u.host_str().is_some_and(|h| {
+                    let host = h.to_ascii_lowercase();
+                    host == "quark.cn" || host.ends_with(".quark.cn")
+                })
+        })
 }
 
 fn encode_media_qs(

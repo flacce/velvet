@@ -21,6 +21,7 @@ const DEFAULT_ALLOWED_SUFFIXES = [
   ".bilivideo.cn",
   ".akamaized.net",
   ".hdslb.com",
+  ".quark.cn",
 ];
 
 const DEFAULT_REFERER = "https://www.bilibili.com/";
@@ -149,9 +150,25 @@ function textResponse(status, message, request) {
   });
 }
 
-function buildUpstreamHeaders(request) {
+function shouldSendBiliReferer(targetUrl) {
+  try {
+    const host = new URL(targetUrl).hostname.toLowerCase();
+    return (
+      host.endsWith(".bilivideo.com") ||
+      host.endsWith(".bilivideo.cn") ||
+      host.endsWith(".hdslb.com") ||
+      host.endsWith(".akamaized.net")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function buildUpstreamHeaders(request, targetUrl) {
   const headers = new Headers();
-  headers.set("Referer", DEFAULT_REFERER);
+  if (shouldSendBiliReferer(targetUrl)) {
+    headers.set("Referer", DEFAULT_REFERER);
+  }
   headers.set("User-Agent", DEFAULT_USER_AGENT);
   const range = request.headers.get("Range");
   if (range) headers.set("Range", range);
@@ -247,10 +264,10 @@ async function handleRequest(request, env) {
     return textResponse(403, "Target host is not allowed", request);
   }
 
-  const upstreamHeaders = buildUpstreamHeaders(request);
   let lastResp = null;
   for (let i = 0; i < candidates.length; i += 1) {
     const target = candidates[i];
+    const upstreamHeaders = buildUpstreamHeaders(request, target);
     try {
       const resp = await fetch(target, {
         method: request.method,
