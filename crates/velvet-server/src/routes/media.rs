@@ -105,18 +105,44 @@ pub async fn resolve_media(
         .await?;
 
     let mut resolved = if cfg.kind == ProviderKind::Bilibili {
-        // Build failover list: requested/primary config first, then any other enabled Bilibili accounts.
-        let mut candidates = vec![cfg.clone()];
+        // Build failover list: global default Bilibili playback account first (so all rooms/devices
+        // stay in sync), then requested/primary config, then any other enabled Bilibili accounts.
+        let global_default_pid = state
+            .storage
+            .get_meta("bili_default_play_provider_id")
+            .await
+            .ok()
+            .flatten()
+            .and_then(|v| Uuid::parse_str(v.trim()).ok());
+        let mut candidates = Vec::new();
         if let Ok(all_providers) = state.storage.list_providers().await {
+            if let Some(def_id) = global_default_pid
+                && let Some(def_p) = all_providers
+                    .iter()
+                    .find(|p| p.enabled && p.kind == ProviderKind::Bilibili && p.id == def_id)
+            {
+                candidates.push(def_p.clone());
+            }
+            if !candidates.iter().any(|c| c.id == cfg.id) {
+                candidates.push(cfg.clone());
+            }
             for p in all_providers {
-                if p.enabled && p.kind == ProviderKind::Bilibili && p.id != cfg.id {
+                if p.enabled
+                    && p.kind == ProviderKind::Bilibili
+                    && !candidates.iter().any(|c| c.id == p.id)
+                {
                     candidates.push(p);
                 }
             }
+        } else {
+            candidates.push(cfg.clone());
         }
         // If caller passed an ad-hoc empty config, try stored enabled accounts before ad-hoc.
-        if cfg.id.is_nil() && candidates.len() > 1 {
-            let adhoc = candidates.remove(0);
+        if cfg.id.is_nil()
+            && candidates.len() > 1
+            && let Some(pos) = candidates.iter().position(|c| c.id.is_nil())
+        {
+            let adhoc = candidates.remove(pos);
             candidates.push(adhoc);
         }
 

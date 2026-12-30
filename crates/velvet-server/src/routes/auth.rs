@@ -36,6 +36,12 @@ pub async fn info(State(state): State<AppState>) -> ApiResult<Json<ServerInfoRes
     providers_enabled.sort_by_key(|k| k.as_str());
     providers_enabled.dedup();
 
+    let default_bili_provider_id = state
+        .storage
+        .get_meta("bili_default_play_provider_id")
+        .await?
+        .and_then(|v| Uuid::parse_str(v.trim()).ok());
+
     Ok(Json(ServerInfoResponse {
         name: APP_NAME.to_string(),
         version: APP_VERSION.to_string(),
@@ -48,6 +54,7 @@ pub async fn info(State(state): State<AppState>) -> ApiResult<Json<ServerInfoRes
             .map(|k| state.hub.member_count(k))
             .sum(),
         providers_enabled,
+        default_bili_provider_id,
     }))
 }
 
@@ -345,8 +352,14 @@ pub async fn admin_get_settings(
     AuthUser(claims): AuthUser,
 ) -> ApiResult<Json<AdminSettingsResponse>> {
     ensure_admin(claims.role)?;
+    let default_bili_provider_id = state
+        .storage
+        .get_meta("bili_default_play_provider_id")
+        .await?
+        .and_then(|v| Uuid::parse_str(v.trim()).ok());
     Ok(Json(AdminSettingsResponse {
         allow_registration: state.registration_allowed(),
+        default_bili_provider_id,
     }))
 }
 
@@ -364,7 +377,33 @@ pub async fn admin_update_settings(
         )
         .await?;
     state.set_registration_allowed(req.allow_registration);
+
+    if req.clear_default_bili_provider {
+        state
+            .storage
+            .set_meta("bili_default_play_provider_id", "")
+            .await?;
+        state.resolve_cache.invalidate_all();
+    } else if let Some(pid) = req.default_bili_provider_id {
+        let p = state.storage.get_provider(pid).await?;
+        if p.kind != ProviderKind::Bilibili {
+            return Err(AppError::Validation("Selected provider is not a Bilibili account".into()).into());
+        }
+        state
+            .storage
+            .set_meta("bili_default_play_provider_id", &pid.to_string())
+            .await?;
+        state.resolve_cache.invalidate_all();
+    }
+
+    let default_bili_provider_id = state
+        .storage
+        .get_meta("bili_default_play_provider_id")
+        .await?
+        .and_then(|v| Uuid::parse_str(v.trim()).ok());
+
     Ok(Json(AdminSettingsResponse {
         allow_registration: req.allow_registration,
+        default_bili_provider_id,
     }))
 }

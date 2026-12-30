@@ -294,8 +294,10 @@ body:has(.stage.web-fs) { overflow: hidden; overscroll-behavior: none; }
   display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; margin-bottom: 10px;
   border-radius: 10px; background: rgba(0, 0, 0, 0.34); border: 1px solid var(--line);
 }
-.tabs.tabs-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.tabs.tabs-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tabs.tabs-3 button,
 .tabs.tabs-4 button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tabs.tabs-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .feed-item { align-items: center; }
 .feed-thumb {
   width: 96px; height: 54px; border-radius: 7px; object-fit: cover; flex-shrink: 0;
@@ -398,8 +400,11 @@ body:has(.stage.web-fs) { overflow: hidden; overscroll-behavior: none; }
   .side { padding: 10px; height: min(460px, 50dvh); min-height: 260px; }
   .pane { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
   .tabs button { padding: 8px 6px; }
+  .tabs.tabs-3,
   .tabs.tabs-4 { display: flex; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .tabs.tabs-3::-webkit-scrollbar,
   .tabs.tabs-4::-webkit-scrollbar { display: none; }
+  .tabs.tabs-3 button,
   .tabs.tabs-4 button { flex: 0 0 auto; padding: 8px 10px; }
   .feed-thumb { width: 80px; height: 45px; }
 }

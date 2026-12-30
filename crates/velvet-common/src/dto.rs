@@ -71,11 +71,17 @@ pub struct ChangePasswordRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdminSettingsRequest {
     pub allow_registration: bool,
+    #[serde(default)]
+    pub default_bili_provider_id: Option<Uuid>,
+    #[serde(default)]
+    pub clear_default_bili_provider: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdminSettingsResponse {
     pub allow_registration: bool,
+    #[serde(default)]
+    pub default_bili_provider_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -298,4 +304,6 @@ pub struct ServerInfoResponse {
     pub room_count: usize,
     pub online_users: usize,
     pub providers_enabled: Vec<ProviderKind>,
+    #[serde(default)]
+    pub default_bili_provider_id: Option<Uuid>,
 }

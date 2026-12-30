@@ -8,7 +8,7 @@ use velvet_common::dto::{
     BrowseMediaResponse, ChangePasswordRequest, CreateProviderRequest, CreateRoomRequest,
     DanmakuListResponse, JoinRoomRequest, LoginRequest, MeResponse, OnlineUsersResponse,
     RegisterRequest, ResolveMediaRequest, ResolveMediaResponse, RoomDetailResponse, RoomSummary,
-    UserListResponse,
+    ServerInfoResponse, UserListResponse,
 };
 use velvet_common::models::{PlaylistItem, ProviderConfig, ProviderKind, PublicUser};
 use velvet_common::ws::{WsClientMsg, WsServerMsg};
@@ -266,15 +266,27 @@ pub async fn admin_delete_user(id: Uuid) -> Result<(), String> {
     req_no_content(Method::DELETE, &format!("/api/admin/users/{id}")).await
 }
 
+pub async fn server_info() -> Result<ServerInfoResponse, String> {
+    req(Method::GET, "/api/info", None::<&()>).await
+}
+
 pub async fn admin_get_settings() -> Result<AdminSettingsResponse, String> {
     req(Method::GET, "/api/admin/settings", None::<&()>).await
 }
 
-pub async fn admin_update_settings(allow_registration: bool) -> Result<AdminSettingsResponse, String> {
+pub async fn admin_update_settings(
+    allow_registration: bool,
+    default_bili_provider_id: Option<uuid::Uuid>,
+    clear_default_bili_provider: bool,
+) -> Result<AdminSettingsResponse, String> {
     req(
         Method::PUT,
         "/api/admin/settings",
-        Some(&AdminSettingsRequest { allow_registration }),
+        Some(&AdminSettingsRequest {
+            allow_registration,
+            default_bili_provider_id,
+            clear_default_bili_provider,
+        }),
     )
     .await
 }

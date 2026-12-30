@@ -5,6 +5,7 @@ All notable changes to **Velvet** will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Global default Bilibili playback account**: Added `default_bili_provider_id` to `ServerInfoResponse` and `AdminSettingsRequest`/`AdminSettingsResponse` (persisted in `app_meta` as `bili_default_play_provider_id`). When set, all rooms and devices resolve Bilibili streams through that account first and invalidate `resolve_cache` immediately on change.
 - **ESA Edge Media Proxy**: Added [`edge/media-proxy.js`](edge/media-proxy.js) and [`edge/esa.jsonc`](edge/esa.jsonc) (Alibaba Cloud ESA Edge Routine using the 3-argument `fetch(request, context, env)` signature) with constant-time HMAC-SHA256 verification, host allowlist, fallback CDN retry, streaming `Range`/`206` pass-through, and forced `Cache-Control: public, max-age=1800`; added optional `VELVET_EDGE_PROXY_URL` / `VELVET_EDGE_PROXY_SECRET` signing in `velvet-server` with RFC 4231 unit tests.
 - **Batch playlist delete API**: Added atomic `POST /api/rooms/{id}/playlist/batch-delete` backed by a single SQLite transaction (chunked at 500 IDs) and wired it into the frontend multi-select bar.
 - **Mobile & iOS resilience**: Added muted-sync fallback on autoplay block, `visibilitychange` `AudioContext` resume, web-fullscreen background scroll lock, PWA `manifest.json`, playlist group auto-expand, and feed cover error fallback.
@@ -20,6 +21,7 @@ All notable changes to **Velvet** will be documented in this file.
 - **Tests**: Added `bili_extras` JSON parser unit tests and `velvet-server` ephemeral-listener E2E tests covering health/info, auth, rate limiting, rooms/playlist, and WS `Ping`/`Pong`.
 
 ### Changed
+- **Admin, accounts & providers modal polish**: Split `ProvidersModal` into 3 tabs (`Bilibili`, `AList / OpenList`, `Local / Direct`) with one-click global default playback selection and PiliPlus multi-account JSON import; upgraded `UsersModal` with system settings summary, online session badges, nickname display, and two-step delete confirmation; replaced the local-only playback account dropdown in `BiliFeedPanel` with a global default indicator.
 - **Mobile danmaku dock icon**: Replaced the plain-text mobile danmaku toggle with matching `dm-on`/`dm-off` line SVG icons styled in the Aurora Teal-Cyan palette.
 - **Default 4K quality & mobile selector placement**: Raised default Bilibili DASH quality target from `116` (1080p60) to `120` (4K) without capping auto-selection below 4K, moved `.quality-select` forward in `.statusbar` before `Drift`/resolution badges, and improved mobile tap comfort.
 - **Auto Aliyun CDN probing**: Restricted Bilibili automatic CDN probing to Aliyun UPOS mirrors (`ali`, `alib`, `alio1`) and removed the manual CDN selector from the room status bar.

@@ -10,7 +10,7 @@ use crate::api;
 use crate::bridge::{bridge_attach, bridge_detach};
 use crate::danmaku;
 use crate::i18n::Lang;
-use crate::storage::{get_str, get_token, now_ms, sse_url_for_room, ws_url_for_room, BILI_PLAY_PID_KEY};
+use crate::storage::{get_token, now_ms, sse_url_for_room, ws_url_for_room};
 
 use super::state::{engine_hint_str, now_hhmm, video_el, with_suppress, ChatEntry, RoomCtx};
 
@@ -197,13 +197,7 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
     ctx.sponsor_segments.set(Vec::new());
     ctx.skipped_uuids.update_value(|v| v.clear());
 
-    let effective_pid = if m.provider_kind == velvet_common::models::ProviderKind::Bilibili {
-        m.provider_id.or_else(|| {
-            get_str(BILI_PLAY_PID_KEY).and_then(|s| uuid::Uuid::parse_str(&s).ok())
-        })
-    } else {
-        m.provider_id
-    };
+    let effective_pid = m.provider_id;
 
     let qn = ctx.preferred_qn();
     let room_id = ctx.room_id.get_untracked();

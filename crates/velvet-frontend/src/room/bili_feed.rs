@@ -8,7 +8,7 @@ use velvet_common::models::{MediaKind, ProviderConfig, ProviderKind};
 
 use crate::api::{self, BiliFeedItem};
 use crate::i18n::use_lang;
-use crate::storage::{format_time, get_str, set_str, BILI_BROWSE_PID_KEY, BILI_PLAY_PID_KEY};
+use crate::storage::{format_time, get_str, set_str, BILI_BROWSE_PID_KEY};
 
 #[component]
 pub fn BiliFeedPanel(
@@ -29,9 +29,12 @@ pub fn BiliFeedPanel(
     let browse_pid = RwSignal::new(
         get_str(BILI_BROWSE_PID_KEY).and_then(|s| Uuid::parse_str(&s).ok()),
     );
-    let play_pid = RwSignal::new(
-        get_str(BILI_PLAY_PID_KEY).and_then(|s| Uuid::parse_str(&s).ok()),
-    );
+    let global_play_pid = RwSignal::new(Option::<Uuid>::None);
+    spawn_local(async move {
+        if let Ok(info) = api::server_info().await {
+            global_play_pid.set(info.default_bili_provider_id);
+        }
+    });
 
     let items = RwSignal::new(Vec::<BiliFeedItem>::new());
     let loading = RwSignal::new(false);
@@ -86,11 +89,6 @@ pub fn BiliFeedPanel(
             set_str(BILI_BROWSE_PID_KEY, &first.to_string());
             changed_browse = true;
         }
-        if play_pid.get_untracked().is_none_or(|id| !list.iter().any(|p| p.id == id)) {
-            let first = list[0].id;
-            play_pid.set(Some(first));
-            set_str(BILI_PLAY_PID_KEY, &first.to_string());
-        }
         if changed_browse || items.get_untracked().is_empty() {
             load_feed(false);
         }
@@ -120,20 +118,16 @@ pub fn BiliFeedPanel(
                             } />
                         </select>
                     </label>
-                    <label class="grow" style="margin:0">
-                        <span style="font-size:11px">{move || lang.get().pick("播放账号（可用大会员）", "Playback Account (VIP)")}</span>
-                        <select prop:value=move || play_pid.get().map(|id| id.to_string()).unwrap_or_default()
-                                on:change=move |ev| {
-                                    if let Ok(id) = Uuid::parse_str(&event_target_value(&ev)) {
-                                        play_pid.set(Some(id));
-                                        set_str(BILI_PLAY_PID_KEY, &id.to_string());
-                                    }
-                                }>
-                            <For each=bili_providers key=|p| p.id children=|p| view! {
-                                <option value=p.id.to_string()>{p.name}</option>
-                            } />
-                        </select>
-                    </label>
+                    <span class="badge ok" style="align-self:flex-end;margin-bottom:6px">
+                        {move || {
+                            let label = global_play_pid
+                                .get()
+                                .and_then(|id| bili_providers().into_iter().find(|p| p.id == id))
+                                .map(|p| p.name)
+                                .unwrap_or_else(|| lang.get().pick("自动选择", "Auto").to_string());
+                            format!("{}: {label}", lang.get().pick("全局播放", "Playback"))
+                        }}
+                    </span>
                     <button class="btn sm outline" type="button" style="align-self:flex-end" on:click=move |_| {
                         if !is_history {
                             fresh_idx.update(|i| *i = i.saturating_add(1));
@@ -173,7 +167,7 @@ pub fn BiliFeedPanel(
                                     on_add.run(AddPlaylistItemRequest {
                                         title: req_item.title.clone(),
                                         kind: MediaKind::Video,
-                                        provider_id: play_pid.get_untracked().or_else(|| browse_pid.get_untracked()),
+                                        provider_id: global_play_pid.get_untracked().or_else(|| browse_pid.get_untracked()),
                                         provider_kind: ProviderKind::Bilibili,
                                         source: req_item.bvid.clone(),
                                         duration_secs: req_item.duration_secs,
