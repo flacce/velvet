@@ -126,22 +126,32 @@ pub fn App() -> impl IntoView {
             <nav id="topnav">
                 <Show when=move || user.get().is_some()>
                     <button id="whoami" class="btn ghost sm" type="button"
+                        aria-label=move || lang.get().pick("修改密码", "Change Password")
+                        title=move || lang.get().pick("修改密码", "Change Password")
                         on:click=move |_| modal.set(ActiveModal::Password)>
                         {icon("user", true)}
                         <span>{move || user.get().map(|u| u.nickname.unwrap_or(u.username)).unwrap_or_default()}</span>
                     </button>
                     <Show when=is_admin>
-                        <button class="btn ghost sm" type="button" on:click=move |_| modal.set(ActiveModal::Users)>
+                        <button class="btn ghost sm" type="button"
+                            aria-label=move || lang.get().pick("账号管理", "Accounts")
+                            title=move || lang.get().pick("账号管理", "Accounts")
+                            on:click=move |_| modal.set(ActiveModal::Users)>
                             {icon("users", true)}
                             <span>{move || lang.get().pick("账号管理", "Accounts")}</span>
                         </button>
                     </Show>
-                    <button class="btn ghost sm" type="button" on:click=move |_| modal.set(ActiveModal::Providers)>
+                    <button class="btn ghost sm" type="button"
+                        aria-label=move || lang.get().pick("片源管理", "Providers")
+                        title=move || lang.get().pick("片源管理", "Providers")
+                        on:click=move |_| modal.set(ActiveModal::Providers)>
                         {icon("server", true)}
                         <span>{move || lang.get().pick("片源管理", "Providers")}</span>
                     </button>
                 </Show>
-                <button class="lang-toggle" type="button" on:click=move |_| {
+                <button class="lang-toggle" type="button"
+                    aria-label=move || lang.get().pick("切换语言", "Toggle Language")
+                    on:click=move |_| {
                     let next = lang.get().toggle();
                     next.save();
                     lang.set(next);
@@ -149,7 +159,10 @@ pub fn App() -> impl IntoView {
                     {move || lang.get().pick("EN", "中")}
                 </button>
                 <Show when=move || user.get().is_some()>
-                    <button class="btn ghost sm" type="button" on:click=move |_| {
+                    <button class="btn ghost sm" type="button"
+                        aria-label=move || lang.get().pick("退出登录", "Logout")
+                        title=move || lang.get().pick("退出登录", "Logout")
+                        on:click=move |_| {
                         set_token(None);
                         user.set(None);
                         push_path("/");

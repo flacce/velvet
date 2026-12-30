@@ -12,7 +12,9 @@
   display: flex; flex-direction: column; gap: 10px; cursor: pointer;
   transition: transform 0.2s var(--ease), border-color 0.2s var(--ease), box-shadow 0.2s var(--ease);
 }
-.room-card:hover { transform: translateY(-3px); border-color: rgba(45, 212, 191, 0.45); box-shadow: var(--shadow-md), 0 0 28px rgba(14, 165, 233, 0.15); }
+@media (hover: hover) {
+  .room-card:hover { transform: translateY(-3px); border-color: rgba(45, 212, 191, 0.45); box-shadow: var(--shadow-md), 0 0 28px rgba(14, 165, 233, 0.15); }
+}
 .room-card h3 { margin: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--dim); }
 .room-now { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -101,13 +103,13 @@
 /* Stage & Fullscreen */
 .stage {
   position: relative; background: #000; border-radius: var(--radius-lg); overflow: hidden;
-  aspect-ratio: 16 / 9; width: 100%; border: 1px solid var(--line-strong); box-shadow: var(--shadow-stage);
+  aspect-ratio: 16 / 9; width: 100%; max-height: calc(100dvh - 180px); border: 1px solid var(--line-strong); box-shadow: var(--shadow-stage);
   outline: none; user-select: none; touch-action: pan-y; overscroll-behavior-x: none;
 }
-.stage:fullscreen { border-radius: 0; border: none; width: 100vw; height: 100vh; aspect-ratio: auto; }
+.stage:fullscreen { border-radius: 0; border: none; width: 100vw; height: 100vh; max-height: none; aspect-ratio: auto; }
 .stage.web-fs {
   position: fixed; inset: 0; z-index: 80;
-  width: 100vw; height: 100dvh;
+  width: 100vw; height: 100dvh; max-height: none;
   border-radius: 0; border: none; aspect-ratio: auto; box-shadow: none;
 }
 .stage:fullscreen .player-dock,
@@ -329,6 +331,7 @@
 .crown { color: var(--gold); display: inline-flex; }
 .dm-mobile-btn { display: none; font-size: 12px; font-weight: 700; }
 .dm-mobile-btn.active { color: #fff; background: rgba(99, 102, 241, 0.72); }
+.dm-more-btn { display: none; }
 
 @media (max-width: 960px) {
   .watch { grid-template-columns: 1fr; gap: 12px; }
@@ -344,7 +347,12 @@
   .room-title-row { flex-wrap: nowrap; gap: 6px; }
   .room-title-row h3 { flex: 1; min-width: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .room-title-row .btn span { display: none; }
-  .statusbar { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; max-width: 100%; gap: 5px; }
+  .statusbar {
+    flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; max-width: 100%; gap: 5px;
+    padding-right: 18px;
+    -webkit-mask-image: linear-gradient(to right, #000 88%, transparent 100%);
+    mask-image: linear-gradient(to right, #000 88%, transparent 100%);
+  }
   .statusbar::-webkit-scrollbar { display: none; }
   .statusbar > * { flex-shrink: 0; }
   .quality-select { max-width: 124px; font-size: 11px; padding: 2px 7px; }
@@ -369,11 +377,16 @@
   .dock-select { padding: 4px 6px; font-size: 11.5px; min-height: 34px; }
   .time-readout { margin-left: 2px; font-size: 10.5px; }
   .time-readout .sep { margin: 0 2px; }
-  .composer-bar { margin-top: 8px; padding: 10px; gap: 8px; }
+  .composer-bar { margin-top: 8px; padding: 8px 10px; gap: 8px; }
   .ctrl-row { gap: 8px 6px; }
-  #dm-input { order: -2; flex: 1 1 calc(100% - 76px); min-width: 0; }
-  .dm-send-btn { order: -1; flex: 0 0 auto; }
-  .op-slider { width: 54px; }
+  .dm-toggle-label { order: -3; flex-shrink: 0; }
+  .dm-toggle-label > span:last-child { display: none; }
+  #dm-input { order: -2; flex: 1 1 0; min-width: 0; }
+  .dm-send-btn { order: -1; flex: 0 0 auto; padding: 6px 10px; }
+  .dm-send-btn span { display: none; }
+  .dm-more-btn { order: 0; display: inline-flex; flex: 0 0 auto; padding: 6px 8px; }
+  .composer-bar:not(.more-open) .dm-extra { display: none; }
+  .op-slider { width: 64px; }
   .swatches { gap: 4px; }
   .swatch { width: 16px; height: 16px; }
   .audio-panel { grid-template-columns: auto 1fr auto; gap: 8px; }

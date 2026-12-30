@@ -14,6 +14,18 @@ body {
   padding-bottom: env(safe-area-inset-bottom);
 }
 a { color: var(--accent2); text-decoration: none; }
+button, a, .click, .room-card, .swatch, .switch { -webkit-tap-highlight-color: transparent; }
+#boot-loader {
+  position: fixed; inset: 0; display: grid; place-items: center;
+  background: var(--bg); color: var(--dim); z-index: 100;
+}
+#boot-loader::after {
+  content: ""; width: 28px; height: 28px; border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.14); border-top-color: var(--accent);
+  animation: boot-spin 0.75s linear infinite;
+}
+body:has(#topbar) #boot-loader { display: none; }
+@keyframes boot-spin { to { transform: rotate(360deg); } }
 code {
   font-family: var(--font-mono);
   font-size: 0.9em;

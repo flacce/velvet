@@ -342,6 +342,7 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
 pub fn ComposerBar(ctx: RoomCtx) -> impl IntoView {
     let lang = use_lang();
     let dm_input = RwSignal::new(String::new());
+    let dm_more_open = RwSignal::new(false);
 
     let send_dm = move || {
         let text = dm_input.get_untracked().trim().to_string();
@@ -359,9 +360,9 @@ pub fn ComposerBar(ctx: RoomCtx) -> impl IntoView {
     };
 
     view! {
-        <div class="card composer-bar">
+        <div class="card composer-bar" class:more-open=move || dm_more_open.get()>
             <div class="ctrl-row">
-                <label class="switch">
+                <label class="switch dm-toggle-label">
                     <input type="checkbox" prop:checked=move || ctx.dm_enabled.get()
                            on:change=move |ev| {
                                let on = event_target_checked(&ev);
@@ -371,7 +372,7 @@ pub fn ComposerBar(ctx: RoomCtx) -> impl IntoView {
                     <span class="track"></span>
                     <span>{move || lang.get().pick("弹幕", "Danmaku")}</span>
                 </label>
-                <input class="op-slider" type="range" min="0.1" max="1" step="0.1"
+                <input class="op-slider dm-extra" type="range" min="0.1" max="1" step="0.1"
                        prop:value=move || format!("{:.1}", ctx.dm_opacity.get())
                        on:input=move |ev| {
                            if let Ok(op) = event_target_value(&ev).parse::<f64>() {
@@ -379,7 +380,7 @@ pub fn ComposerBar(ctx: RoomCtx) -> impl IntoView {
                                danmaku::set_opacity(op);
                            }
                        } />
-                <div class="swatches">
+                <div class="swatches dm-extra">
                     {DM_COLORS.iter().map(|&c| view! {
                         <button type="button" class="swatch"
                                 class:active=move || ctx.dm_color.get() == c
@@ -401,7 +402,12 @@ pub fn ComposerBar(ctx: RoomCtx) -> impl IntoView {
                     {icon("send", true)}
                     <span>{move || lang.get().pick("发送", "Send")}</span>
                 </button>
-                <label class="switch" title=move || lang.get().pick("空降助手自动跳过广告 (bsb.prts.cc)", "Auto-skip sponsor segments (BSB)")>
+                <button class="btn sm outline dm-more-btn" type="button"
+                        aria-label=move || lang.get().pick("弹幕与音效设置", "Danmaku & audio settings")
+                        on:click=move |_| dm_more_open.update(|v| *v = !*v)>
+                    {icon("sliders", true)}
+                </button>
+                <label class="switch dm-extra" title=move || lang.get().pick("空降助手自动跳过广告 (bsb.prts.cc)", "Auto-skip sponsor segments (BSB)")>
                     <input type="checkbox" prop:checked=move || ctx.skip_sponsor.get()
                            on:change=move |ev| {
                                let on = event_target_checked(&ev);
@@ -411,7 +417,7 @@ pub fn ComposerBar(ctx: RoomCtx) -> impl IntoView {
                     <span class="track"></span>
                     <span>{move || lang.get().pick("跳广告", "Skip")}</span>
                 </label>
-                <button class="btn sm outline" type="button" on:click=move |_| ctx.audio_open.update(|v| *v = !*v)>
+                <button class="btn sm outline dm-extra" type="button" on:click=move |_| ctx.audio_open.update(|v| *v = !*v)>
                     {icon("sliders", true)}
                     <span>{move || lang.get().pick("音效", "Audio")}</span>
                 </button>
