@@ -5,10 +5,10 @@ use axum::extract::{Path, Query, State};
 use chrono::Utc;
 use http::StatusCode;
 use velvet_common::{
-    AddPlaylistItemRequest, AppError, CreateRoomRequest, DanmakuItem, DanmakuListResponse,
-    DanmakuQuery, JoinRoomRequest, PlaybackState, PlaylistItem, PlaylistResponse,
-    ReorderPlaylistRequest, Room, RoomDetailResponse, RoomSummary, SendDanmakuRequest,
-    UpdateRoomRequest, UserRole,
+    AddPlaylistItemRequest, AppError, BatchDeletePlaylistRequest, BatchDeletePlaylistResponse,
+    CreateRoomRequest, DanmakuItem, DanmakuListResponse, DanmakuQuery, JoinRoomRequest,
+    PlaybackState, PlaylistItem, PlaylistResponse, ReorderPlaylistRequest, Room,
+    RoomDetailResponse, RoomSummary, SendDanmakuRequest, UpdateRoomRequest, UserRole,
 };
 use velvet_storage::verify_password;
 use uuid::Uuid;
@@ -189,6 +189,20 @@ pub async fn remove_playlist_item(
         return Err(AppError::NotFound(format!("播放列表条目 `{item_id}` 不存在")).into());
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn batch_remove_playlist_items(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+    Path(id_or_slug): Path<String>,
+    Json(req): Json<BatchDeletePlaylistRequest>,
+) -> ApiResult<Json<BatchDeletePlaylistResponse>> {
+    let room = state.resolve_room(&id_or_slug).await?;
+    let deleted_count = state
+        .storage
+        .remove_playlist_items(room.id, &req.item_ids)
+        .await?;
+    Ok(Json(BatchDeletePlaylistResponse { deleted_count }))
 }
 
 pub async fn reorder_playlist(

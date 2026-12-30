@@ -395,6 +395,53 @@ impl Storage {
         Ok(res.rows_affected() > 0)
     }
 
+    /// Removes multiple playlist items in a single transaction, clearing `rooms.current_media_id`
+    /// if it pointed to any deleted item.
+    pub async fn remove_playlist_items(
+        &self,
+        room_id: Uuid,
+        item_ids: &[Uuid],
+    ) -> AppResult<usize> {
+        if item_ids.is_empty() {
+            return Ok(0);
+        }
+        let room_id_str = room_id.to_string();
+        let now_str = Utc::now().to_rfc3339();
+        let mut tx = self.pool.begin().await.map_err(map_sqlx_err)?;
+        let mut deleted_total = 0usize;
+
+        for chunk in item_ids.chunks(500) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(", ");
+
+            let del_sql = format!(
+                "DELETE FROM playlist_items WHERE room_id = ? AND id IN ({placeholders})"
+            );
+            let mut del_q = sqlx::query(&del_sql).bind(&room_id_str);
+            for id in chunk {
+                del_q = del_q.bind(id.to_string());
+            }
+            let res = del_q.execute(&mut *tx).await.map_err(map_sqlx_err)?;
+            deleted_total += res.rows_affected() as usize;
+
+            if res.rows_affected() > 0 {
+                let upd_sql = format!(
+                    "UPDATE rooms SET current_media_id = NULL, updated_at = ?
+                     WHERE id = ? AND current_media_id IN ({placeholders})"
+                );
+                let mut upd_q = sqlx::query(&upd_sql).bind(&now_str).bind(&room_id_str);
+                for id in chunk {
+                    upd_q = upd_q.bind(id.to_string());
+                }
+                upd_q.execute(&mut *tx).await.map_err(map_sqlx_err)?;
+            }
+        }
+
+        tx.commit().await.map_err(map_sqlx_err)?;
+        Ok(deleted_total)
+    }
+
     /// Reorders a room's playlist items according to `item_ids`.
     ///
     /// Any existing items omitted from `item_ids` are preserved and placed after the explicitly

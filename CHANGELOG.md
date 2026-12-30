@@ -5,6 +5,9 @@ All notable changes to **Velvet** will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Batch playlist delete API**: Added atomic `POST /api/rooms/{id}/playlist/batch-delete` backed by a single SQLite transaction (chunked at 500 IDs) and wired it into the frontend multi-select bar.
+- **Mobile & iOS resilience**: Added muted-sync fallback on autoplay block, `visibilitychange` `AudioContext` resume, web-fullscreen background scroll lock, PWA `manifest.json`, playlist group auto-expand, and feed cover error fallback.
+- **Frontend `dom.rs` helper**: Centralized browser capability `Reflect` helpers (fullscreen, orientation lock, PiP, focus) and replaced bare HUD `set_timeout` with a cancelable timer handle.
 - **Mobile web UX**: CSS web-fullscreen fallback (preserves danmaku and controls on iOS Safari) with orientation lock, landscape short-screen layout, adaptive danmaku sizing, larger dock touch targets, and chat input scoped to the Chat tab.
 - **Playlist batch delete**: Multi-select mode with item/group checkboxes, select-all, and sequential delete.
 - **Player shortcuts & feed covers**: Bound all remaining keyboard shortcuts (`←/→`, `J/L`, `↑/↓`, `M`, `D`, `C`, `P`, `[ / ]`, `0–9`), added lazy 16:9 cover thumbnails to Bilibili feed lists, unified overlay click-to-close across modals, and fixed the 4-tab picker grid layout.

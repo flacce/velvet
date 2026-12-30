@@ -6,10 +6,10 @@ use velvet_common::models::{
     Room, RoomMember,
 };
 use velvet_common::ws::WsClientMsg;
-use wasm_bindgen::JsCast;
 use web_sys::{EventSource, WebSocket};
 
 use crate::api::{self, BiliSponsorSegment};
+use crate::dom;
 use crate::i18n::Lang;
 use crate::storage::{get_str, set_str, CDN_KEY, QN_KEY};
 
@@ -79,6 +79,7 @@ pub struct RoomCtx {
     pub auto_play_media_id: RwSignal<Option<Uuid>>,
     pub idle_timer: StoredValue<Option<TimeoutHandle>, LocalStorage>,
     pub lock_timer: StoredValue<Option<TimeoutHandle>, LocalStorage>,
+    pub hud_timer: StoredValue<Option<TimeoutHandle>, LocalStorage>,
 
     // Quality / CDN selectors & BSB SponsorBlock
     pub qualities: RwSignal<Vec<MediaQualityOption>>,
@@ -208,17 +209,27 @@ impl RoomCtx {
         });
     }
 
+    pub fn clear_hud_timer(&self) {
+        self.hud_timer.update_value(|opt| {
+            if let Some(h) = opt.take() {
+                h.clear();
+            }
+        });
+    }
+
     pub fn show_hud(&self, text: String) {
-        self.hud_text.set(Some(text.clone()));
-        let hud = self.hud_text;
-        set_timeout(
+        self.hud_text.set(Some(text));
+        self.clear_hud_timer();
+        let ctx = *self;
+        if let Ok(h) = set_timeout_with_handle(
             move || {
-                if hud.get_untracked().as_deref() == Some(text.as_str()) {
-                    hud.set(None);
-                }
+                ctx.hud_timer.set_value(None);
+                ctx.hud_text.set(None);
             },
             std::time::Duration::from_millis(900),
-        );
+        ) {
+            self.hud_timer.set_value(Some(h));
+        }
     }
 
     pub fn preferred_qn(&self) -> Option<u32> {
@@ -323,55 +334,19 @@ impl RoomCtx {
         if doc.fullscreen_element().is_some() {
             doc.exit_fullscreen();
             self.web_fullscreen.set(false);
-            unlock_screen_orientation();
+            dom::unlock_screen_orientation();
             return;
         }
         if self.web_fullscreen.get_untracked() {
             self.web_fullscreen.set(false);
-            unlock_screen_orientation();
+            dom::unlock_screen_orientation();
             return;
         }
-        let Some(stage) = doc.get_element_by_id("r-stage") else {
-            return;
-        };
-        // Check if element fullscreen is supported; iOS Safari lacks it on non-video elements,
-        // so fall back to CSS web-fullscreen to keep danmaku, custom controls, and lock button.
-        let fs_enabled = js_sys::Reflect::get(&doc, &"fullscreenEnabled".into())
-            .ok()
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let has_req = js_sys::Reflect::get(&stage, &"requestFullscreen".into())
-            .ok()
-            .is_some_and(|v| v.is_function());
-        if fs_enabled && has_req && stage.request_fullscreen().is_ok() {
-            lock_landscape_orientation();
-        } else {
+        if !dom::try_request_element_fullscreen("r-stage") {
             self.web_fullscreen.set(true);
-            lock_landscape_orientation();
         }
+        dom::lock_landscape_orientation();
         self.wake_controls();
-    }
-}
-
-pub fn lock_landscape_orientation() {
-    let Some(win) = web_sys::window() else { return };
-    let Ok(screen) = js_sys::Reflect::get(&win, &"screen".into()) else { return };
-    let Ok(orientation) = js_sys::Reflect::get(&screen, &"orientation".into()) else { return };
-    if let Ok(lock_fn) = js_sys::Reflect::get(&orientation, &"lock".into())
-        && let Some(f) = lock_fn.dyn_ref::<js_sys::Function>()
-    {
-        let _ = f.call1(&orientation, &"landscape".into());
-    }
-}
-
-pub fn unlock_screen_orientation() {
-    let Some(win) = web_sys::window() else { return };
-    let Ok(screen) = js_sys::Reflect::get(&win, &"screen".into()) else { return };
-    let Ok(orientation) = js_sys::Reflect::get(&screen, &"orientation".into()) else { return };
-    if let Ok(unlock_fn) = js_sys::Reflect::get(&orientation, &"unlock".into())
-        && let Some(f) = unlock_fn.dyn_ref::<js_sys::Function>()
-    {
-        let _ = f.call0(&orientation);
     }
 }
 

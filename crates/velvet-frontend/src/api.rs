@@ -4,10 +4,11 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use velvet_common::dto::{
     AddPlaylistItemRequest, AdminCreateUserRequest, AdminSettingsRequest, AdminSettingsResponse,
-    AdminUpdateUserRequest, AuthResponse, BrowseMediaResponse, ChangePasswordRequest,
-    CreateProviderRequest, CreateRoomRequest, DanmakuListResponse, JoinRoomRequest, LoginRequest,
-    MeResponse, OnlineUsersResponse, RegisterRequest, ResolveMediaRequest, ResolveMediaResponse, RoomDetailResponse,
-    RoomSummary, UserListResponse,
+    AdminUpdateUserRequest, AuthResponse, BatchDeletePlaylistRequest, BatchDeletePlaylistResponse,
+    BrowseMediaResponse, ChangePasswordRequest, CreateProviderRequest, CreateRoomRequest,
+    DanmakuListResponse, JoinRoomRequest, LoginRequest, MeResponse, OnlineUsersResponse,
+    RegisterRequest, ResolveMediaRequest, ResolveMediaResponse, RoomDetailResponse, RoomSummary,
+    UserListResponse,
 };
 use velvet_common::models::{PlaylistItem, ProviderConfig, ProviderKind, PublicUser};
 use velvet_common::ws::{WsClientMsg, WsServerMsg};
@@ -172,6 +173,20 @@ pub async fn remove_playlist_item(room_id: &str, item_id: &str) -> Result<(), St
     let r = js_sys::encode_uri_component(room_id);
     let i = js_sys::encode_uri_component(item_id);
     req_no_content(Method::DELETE, &format!("/api/rooms/{r}/playlist/{i}")).await
+}
+
+pub async fn batch_remove_playlist_items(room_id: &str, item_ids: &[Uuid]) -> Result<usize, String> {
+    let r = js_sys::encode_uri_component(room_id);
+    let body = BatchDeletePlaylistRequest {
+        item_ids: item_ids.to_vec(),
+    };
+    req::<BatchDeletePlaylistResponse>(
+        Method::POST,
+        &format!("/api/rooms/{r}/playlist/batch-delete"),
+        Some(&body),
+    )
+    .await
+    .map(|resp| resp.deleted_count)
 }
 
 pub async fn resolve_media(payload: &ResolveMediaRequest) -> Result<ResolveMediaResponse, String> {

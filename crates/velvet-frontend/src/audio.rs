@@ -76,6 +76,7 @@ struct AudioState {
     graph: Option<AudioGraph>,
     play_cb: Option<Closure<dyn FnMut()>>,
     pointer_cb: Option<Closure<dyn FnMut()>>,
+    vis_cb: Option<Closure<dyn FnMut()>>,
 }
 
 impl AudioState {
@@ -86,6 +87,7 @@ impl AudioState {
             graph: None,
             play_cb: None,
             pointer_cb: None,
+            vis_cb: None,
         }
     }
 
@@ -160,6 +162,11 @@ impl AudioState {
         {
             let _ = w.remove_event_listener_with_callback("pointerdown", cb.as_ref().unchecked_ref());
         }
+        if let Some(cb) = self.vis_cb.take()
+            && let Some(doc) = web_sys::window().and_then(|w| w.document())
+        {
+            let _ = doc.remove_event_listener_with_callback("visibilitychange", cb.as_ref().unchecked_ref());
+        }
         if let Some(graph) = self.graph.take() {
             let _ = graph.ctx.close();
         }
@@ -216,10 +223,27 @@ pub fn init(video: &HtmlVideoElement) {
         );
     }
 
+    let vis_state = Rc::clone(&state);
+    let vis_cb = Closure::<dyn FnMut()>::new(move || {
+        let hidden = web_sys::window()
+            .and_then(|w| w.document())
+            .is_some_and(|d| d.hidden());
+        if !hidden
+            && let Ok(mut st) = vis_state.try_borrow_mut()
+            && (st.graph.is_some() || st.prefs.needs_processing())
+        {
+            st.ensure_context();
+        }
+    });
+    if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+        let _ = doc.add_event_listener_with_callback("visibilitychange", vis_cb.as_ref().unchecked_ref());
+    }
+
     {
         let mut st = state.borrow_mut();
         st.play_cb = Some(play_cb);
         st.pointer_cb = Some(pointer_cb);
+        st.vis_cb = Some(vis_cb);
     }
 
     AUDIO.with(|cell| {

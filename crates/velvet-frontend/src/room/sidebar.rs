@@ -198,6 +198,23 @@ pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
     let selected_ids = RwSignal::new(BTreeSet::<Uuid>::new());
     let deleting_batch = RwSignal::new(false);
 
+    // Auto-expand the playlist group containing the currently playing media.
+    Effect::new(move |_| {
+        let Some(cur) = ctx.current_media.get() else {
+            return;
+        };
+        let list = ctx.playlist.get();
+        if let Some(item) = list.iter().find(|it| it.media.id == cur.id)
+            && let Some((key, _)) = playlist_group_info(item)
+        {
+            expanded_groups.update(|set| {
+                if !set.contains(&key) {
+                    set.insert(key);
+                }
+            });
+        }
+    });
+
     let toggle_select_mode = move |_| {
         let next = !select_mode.get_untracked();
         select_mode.set(next);
@@ -240,39 +257,22 @@ pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
         let rid = ctx.room_id.get_untracked();
         deleting_batch.set(true);
         spawn_local(async move {
-            let mut deleted_ids: Vec<Uuid> = Vec::new();
-            let mut failed_err: Option<String> = None;
-            for item_id in targets {
-                match api::remove_playlist_item(&rid, &item_id.to_string()).await {
-                    Ok(()) => deleted_ids.push(item_id),
-                    Err(e) => {
-                        if failed_err.is_none() {
-                            failed_err = Some(e);
-                        }
-                    }
+            match api::batch_remove_playlist_items(&rid, &targets).await {
+                Ok(deleted_count) => {
+                    let removed_set: BTreeSet<Uuid> = targets.into_iter().collect();
+                    ctx.playlist.update(|p| p.retain(|x| !removed_set.contains(&x.id)));
+                    selected_ids.set(BTreeSet::new());
+                    select_mode.set(false);
+                    let msg = format!(
+                        "{} {deleted_count} {}",
+                        lang.get_untracked().pick("已删除", "Deleted"),
+                        lang.get_untracked().pick("项", "items")
+                    );
+                    ctx.toast.run((msg, false));
                 }
-            }
-            if !deleted_ids.is_empty() {
-                let removed_set: BTreeSet<Uuid> = deleted_ids.iter().copied().collect();
-                ctx.playlist.update(|p| p.retain(|x| !removed_set.contains(&x.id)));
-                selected_ids.update(|s| {
-                    for id in &removed_set {
-                        s.remove(id);
-                    }
-                });
-                let count = deleted_ids.len();
-                let msg = format!(
-                    "{} {count} {}",
-                    lang.get_untracked().pick("已删除", "Deleted"),
-                    lang.get_untracked().pick("项", "items")
-                );
-                ctx.toast.run((msg, false));
-            }
-            if let Some(err) = failed_err {
-                ctx.toast.run((err, true));
-            } else if selected_ids.get_untracked().is_empty() || ctx.playlist.get_untracked().is_empty() {
-                select_mode.set(false);
-                selected_ids.set(BTreeSet::new());
+                Err(err) => {
+                    ctx.toast.run((err, true));
+                }
             }
             deleting_batch.set(false);
         });

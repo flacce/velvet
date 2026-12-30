@@ -102,6 +102,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/rooms/{id}/playlist/reorder", put(rooms::reorder_playlist))
         .route(
+            "/rooms/{id}/playlist/batch-delete",
+            post(rooms::batch_remove_playlist_items),
+        )
+        .route(
             "/rooms/{id}/playlist/{item_id}",
             delete(rooms::remove_playlist_item),
         )

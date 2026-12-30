@@ -17,6 +17,7 @@ use crate::api;
 use crate::audio;
 use crate::bridge::{bridge_destroy, bridge_init};
 use crate::danmaku;
+use crate::dom;
 use crate::i18n::use_lang;
 use crate::icons::icon;
 use crate::modals::ShortcutsModal;
@@ -94,6 +95,7 @@ pub fn RoomView(
         auto_play_media_id: RwSignal::new(None),
         idle_timer: StoredValue::new_local(None),
         lock_timer: StoredValue::new_local(None),
+        hud_timer: StoredValue::new_local(None),
         qualities: RwSignal::new(Vec::new()),
         active_qn: RwSignal::new(None),
         cdns: RwSignal::new(Vec::new()),
@@ -243,7 +245,7 @@ pub fn RoomView(
                     ctx.show_shortcuts.set(false);
                 } else if ctx.web_fullscreen.get_untracked() {
                     ctx.web_fullscreen.set(false);
-                    state::unlock_screen_orientation();
+                    dom::unlock_screen_orientation();
                 }
             }
             " " | "k" | "K" => {
@@ -333,31 +335,11 @@ pub fn RoomView(
             }
             "c" | "C" => {
                 ev.prevent_default();
-                if let Some(el) = web_sys::window()
-                    .and_then(|w| w.document())
-                    .and_then(|d| d.get_element_by_id("dm-input"))
-                    .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
-                {
-                    let _ = el.focus();
-                }
+                dom::focus_by_id("dm-input");
             }
             "p" | "P" => {
-                if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
-                    let pip_el = js_sys::Reflect::get(&doc, &"pictureInPictureElement".into())
-                        .ok()
-                        .filter(|v| !v.is_null() && !v.is_undefined());
-                    if pip_el.is_some() {
-                        if let Ok(exit_fn) = js_sys::Reflect::get(&doc, &"exitPictureInPicture".into())
-                            && let Some(f) = exit_fn.dyn_ref::<js_sys::Function>()
-                        {
-                            let _ = f.call0(&doc);
-                        }
-                    } else if let Some(v) = video_el()
-                        && let Ok(req_fn) = js_sys::Reflect::get(&v, &"requestPictureInPicture".into())
-                        && let Some(f) = req_fn.dyn_ref::<js_sys::Function>()
-                    {
-                        let _ = f.call0(&v);
-                    }
+                if let Some(v) = video_el() {
+                    dom::toggle_picture_in_picture(&v);
                 }
             }
             "[" | "]" => {
@@ -398,7 +380,7 @@ pub fn RoomView(
             && doc.fullscreen_element().is_none()
             && !ctx.web_fullscreen.get_untracked()
         {
-            state::unlock_screen_orientation();
+            dom::unlock_screen_orientation();
         }
     });
     if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
@@ -420,6 +402,7 @@ pub fn RoomView(
         });
         ctx.clear_idle_timer();
         ctx.clear_lock_timer();
+        ctx.clear_hud_timer();
         key_cb_store.update_value(|opt| {
             if let Some(cb) = opt.take()
                 && let Some(w) = web_sys::window()
@@ -434,7 +417,7 @@ pub fn RoomView(
                 let _ = doc.remove_event_listener_with_callback("fullscreenchange", cb.as_ref().unchecked_ref());
             }
         });
-        state::unlock_screen_orientation();
+        dom::unlock_screen_orientation();
         ctx.ws_disposed.set(true);
         clear_reconnect_timer(ctx);
         close_transports(ctx);
@@ -786,6 +769,17 @@ pub fn RoomView(
                                     reconcile_playback(ctx);
                                 }>
                                     {move || lang.get().pick("浏览器拦截了自动播放，点击同步播放", "Autoplay blocked — click to sync")}
+                                </button>
+                                <button type="button" class="resume-jump" style="opacity:0.85;border-left:1px solid var(--line);padding-left:8px"
+                                        on:click=move |_| {
+                                            ctx.muted.set(true);
+                                            if let Some(v) = video_el() {
+                                                v.set_muted(true);
+                                            }
+                                            ctx.autoplay_blocked.set(false);
+                                            reconcile_playback(ctx);
+                                        }>
+                                    {move || lang.get().pick("静音播放", "Play Muted")}
                                 </button>
                             </div>
                         </Show>

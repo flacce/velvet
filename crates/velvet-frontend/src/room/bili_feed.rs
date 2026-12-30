@@ -156,6 +156,7 @@ pub fn BiliFeedPanel(
                         children=move |it| {
                             let req_item = it.clone();
                             let cover_url = it.cover.clone().filter(|s| !s.is_empty());
+                            let cover_failed = RwSignal::new(false);
                             let title_text = it.title.clone();
                             let dur_txt = it.duration_secs.map(format_time).unwrap_or_default();
                             let prog_txt = it.progress_secs.map(|p| format!(" · 已看 {}", format_time(p))).unwrap_or_default();
@@ -183,7 +184,14 @@ pub fn BiliFeedPanel(
                                 }>
                                     {match cover_url {
                                         Some(src) => view! {
-                                            <img class="feed-thumb" src=src alt="" loading="lazy" referrerpolicy="no-referrer" />
+                                            <Show
+                                                when=move || !cover_failed.get()
+                                                fallback=move || view! { <span class="feed-thumb feed-thumb-ph">"B"</span> }
+                                            >
+                                                <img class="feed-thumb" src=src.clone() alt="" loading="lazy"
+                                                     referrerpolicy="no-referrer"
+                                                     on:error=move |_| cover_failed.set(true) />
+                                            </Show>
                                         }.into_any(),
                                         None => view! {
                                             <span class="feed-thumb feed-thumb-ph">"B"</span>

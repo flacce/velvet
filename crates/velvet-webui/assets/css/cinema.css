@@ -112,6 +112,7 @@
   width: 100vw; height: 100dvh; max-height: none;
   border-radius: 0; border: none; aspect-ratio: auto; box-shadow: none;
 }
+body:has(.stage.web-fs) { overflow: hidden; overscroll-behavior: none; }
 .stage:fullscreen .player-dock,
 .stage.web-fs .player-dock {
   padding: 28px max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));

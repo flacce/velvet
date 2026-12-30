@@ -166,6 +166,17 @@ pub struct ReorderPlaylistRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchDeletePlaylistRequest {
+    /// Playlist item IDs to remove in a single atomic transaction.
+    pub item_ids: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchDeletePlaylistResponse {
+    pub deleted_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaylistResponse {
     pub items: Vec<PlaylistItem>,
 }
