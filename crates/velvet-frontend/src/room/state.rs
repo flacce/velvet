@@ -355,7 +355,7 @@ impl RoomCtx {
 
 pub fn lock_landscape_orientation() {
     let Some(win) = web_sys::window() else { return };
-    let Ok(screen) = win.screen() else { return };
+    let Ok(screen) = js_sys::Reflect::get(&win, &"screen".into()) else { return };
     let Ok(orientation) = js_sys::Reflect::get(&screen, &"orientation".into()) else { return };
     if let Ok(lock_fn) = js_sys::Reflect::get(&orientation, &"lock".into())
         && let Some(f) = lock_fn.dyn_ref::<js_sys::Function>()
@@ -366,7 +366,7 @@ pub fn lock_landscape_orientation() {
 
 pub fn unlock_screen_orientation() {
     let Some(win) = web_sys::window() else { return };
-    let Ok(screen) = win.screen() else { return };
+    let Ok(screen) = js_sys::Reflect::get(&win, &"screen".into()) else { return };
     let Ok(orientation) = js_sys::Reflect::get(&screen, &"orientation".into()) else { return };
     if let Ok(unlock_fn) = js_sys::Reflect::get(&orientation, &"unlock".into())
         && let Some(f) = unlock_fn.dyn_ref::<js_sys::Function>()
