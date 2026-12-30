@@ -153,47 +153,62 @@ pub async fn resolve_media(
         };
         match output {
             BiliResolveOutput::Dash(dash) => {
-                let mut video_urls = vec![dash.video.url.clone()];
-                video_urls.extend(dash.video.fallback_urls.iter().cloned());
-                let video_tok = deterministic_media_token(
-                    &req.target,
-                    dash.active_quality,
-                    &dash.active_cdn,
-                    "video",
-                );
-                let video_proxy = format!("/api/media/segment/{video_tok}");
-                state
-                    .segment_cache
-                    .insert(
-                        video_tok,
-                        CachedSegmentTarget {
-                            urls: video_urls,
-                            headers: dash.headers.clone(),
-                        },
+                let video_proxy = if let Some(ref edge) = state.edge_proxy {
+                    edge.sign_url(
+                        &dash.video.url,
+                        dash.video.fallback_urls.first().map(String::as_str),
                     )
-                    .await;
-
-                let audio_proxy = if let Some(ref audio) = dash.audio {
-                    let mut audio_urls = vec![audio.url.clone()];
-                    audio_urls.extend(audio.fallback_urls.iter().cloned());
-                    let audio_tok = deterministic_media_token(
+                } else {
+                    let mut video_urls = vec![dash.video.url.clone()];
+                    video_urls.extend(dash.video.fallback_urls.iter().cloned());
+                    let video_tok = deterministic_media_token(
                         &req.target,
                         dash.active_quality,
                         &dash.active_cdn,
-                        "audio",
+                        "video",
                     );
-                    let url = format!("/api/media/segment/{audio_tok}");
+                    let url = format!("/api/media/segment/{video_tok}");
                     state
                         .segment_cache
                         .insert(
-                            audio_tok,
+                            video_tok,
                             CachedSegmentTarget {
-                                urls: audio_urls,
+                                urls: video_urls,
                                 headers: dash.headers.clone(),
                             },
                         )
                         .await;
-                    Some(url)
+                    url
+                };
+
+                let audio_proxy = if let Some(ref audio) = dash.audio {
+                    if let Some(ref edge) = state.edge_proxy {
+                        Some(edge.sign_url(
+                            &audio.url,
+                            audio.fallback_urls.first().map(String::as_str),
+                        ))
+                    } else {
+                        let mut audio_urls = vec![audio.url.clone()];
+                        audio_urls.extend(audio.fallback_urls.iter().cloned());
+                        let audio_tok = deterministic_media_token(
+                            &req.target,
+                            dash.active_quality,
+                            &dash.active_cdn,
+                            "audio",
+                        );
+                        let url = format!("/api/media/segment/{audio_tok}");
+                        state
+                            .segment_cache
+                            .insert(
+                                audio_tok,
+                                CachedSegmentTarget {
+                                    urls: audio_urls,
+                                    headers: dash.headers.clone(),
+                                },
+                            )
+                            .await;
+                        Some(url)
+                    }
                 } else {
                     None
                 };
@@ -330,8 +345,7 @@ pub async fn segment_media(
     .await;
     if matches!(resp.status(), StatusCode::OK | StatusCode::PARTIAL_CONTENT) {
         resp.headers_mut()
-            .entry(CACHE_CONTROL)
-            .or_insert_with(|| HeaderValue::from_static("public, max-age=1800"));
+            .insert(CACHE_CONTROL, HeaderValue::from_static("public, max-age=1800"));
     }
     Ok(resp)
 }

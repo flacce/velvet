@@ -7,8 +7,12 @@ use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chrono::Utc;
 use http::StatusCode;
 use moka::future::Cache;
+use sha2::{Digest, Sha256};
 use velvet_common::{
     AppError, AppResult, CreateProviderRequest, OnlineSessionInfo, ProviderConfig, ProviderKind,
     ResolvedMedia, Room,
@@ -76,6 +80,94 @@ pub struct CachedSegmentTarget {
     pub headers: BTreeMap<String, String>,
 }
 
+/// Optional edge media proxy configuration (e.g. Alibaba Cloud ESA Edge Routine).
+///
+/// Enabled when both `VELVET_EDGE_PROXY_URL` and `VELVET_EDGE_PROXY_SECRET` are set.
+#[derive(Debug, Clone)]
+pub struct EdgeProxyConfig {
+    pub base_url: String,
+    pub secret: String,
+    pub ttl_secs: u64,
+}
+
+impl EdgeProxyConfig {
+    pub fn from_env() -> Option<Self> {
+        let base_url = std::env::var("VELVET_EDGE_PROXY_URL")
+            .ok()
+            .map(|s| s.trim().trim_end_matches('/').trim_end_matches('?').to_string())
+            .filter(|s| !s.is_empty())?;
+        let secret = std::env::var("VELVET_EDGE_PROXY_SECRET")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())?;
+        let ttl_secs = std::env::var("VELVET_EDGE_PROXY_TTL_SECS")
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(3 * 60 * 60);
+        Some(Self {
+            base_url,
+            secret,
+            ttl_secs,
+        })
+    }
+
+    pub fn sign_url(&self, primary_url: &str, fallback_url: Option<&str>) -> String {
+        let u_b64 = URL_SAFE_NO_PAD.encode(primary_url.as_bytes());
+        let f_b64 = fallback_url
+            .map(|f| URL_SAFE_NO_PAD.encode(f.as_bytes()))
+            .unwrap_or_default();
+        let exp = Utc::now().timestamp().saturating_add(self.ttl_secs as i64);
+        let msg = format!("{u_b64}|{f_b64}|{exp}");
+        let sig = hmac_sha256_hex(self.secret.as_bytes(), msg.as_bytes());
+        let sep = if self.base_url.contains('?') { '&' } else { '?' };
+        if f_b64.is_empty() {
+            format!("{}{sep}u={u_b64}&exp={exp}&sig={sig}", self.base_url)
+        } else {
+            format!(
+                "{}{sep}u={u_b64}&f={f_b64}&exp={exp}&sig={sig}",
+                self.base_url
+            )
+        }
+    }
+}
+
+/// Computes lowercase hex RFC 2104 HMAC-SHA256 without adding an extra crate dependency.
+fn hmac_sha256_hex(key: &[u8], message: &[u8]) -> String {
+    const BLOCK_SIZE: usize = 64;
+    let mut key_block = [0u8; BLOCK_SIZE];
+    if key.len() > BLOCK_SIZE {
+        let hashed = Sha256::digest(key);
+        key_block[..hashed.len()].copy_from_slice(&hashed);
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
+    }
+
+    let mut ipad = [0x36u8; BLOCK_SIZE];
+    let mut opad = [0x5cu8; BLOCK_SIZE];
+    for i in 0..BLOCK_SIZE {
+        ipad[i] ^= key_block[i];
+        opad[i] ^= key_block[i];
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(message);
+    let inner_digest = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_digest);
+    let digest = outer.finalize();
+
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub storage: Storage,
@@ -86,6 +178,7 @@ pub struct AppState {
     pub started_at: Instant,
     pub allow_registration: Arc<AtomicBool>,
     pub auth_rate_limiter: Arc<RateLimiter>,
+    pub edge_proxy: Option<EdgeProxyConfig>,
     pub resolve_cache: Cache<String, ResolvedMedia>,
     pub segment_cache: Cache<String, CachedSegmentTarget>,
     pub mpd_cache: Cache<String, String>,
@@ -120,6 +213,15 @@ impl AppState {
             .time_to_live(Duration::from_secs(15 * 60))
             .build();
 
+        let edge_proxy = EdgeProxyConfig::from_env();
+        if let Some(ref cfg) = edge_proxy {
+            tracing::info!(
+                base_url = %cfg.base_url,
+                ttl_secs = cfg.ttl_secs,
+                "edge media proxy signing enabled"
+            );
+        }
+
         Self {
             storage,
             jwt,
@@ -129,6 +231,7 @@ impl AppState {
             started_at: Instant::now(),
             allow_registration: Arc::new(AtomicBool::new(allow_registration)),
             auth_rate_limiter: Arc::new(RateLimiter::new(20, Duration::from_secs(60))),
+            edge_proxy,
             resolve_cache,
             segment_cache,
             mpd_cache,
@@ -281,3 +384,43 @@ impl IntoResponse for ApiError {
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hmac_sha256_matches_rfc4231_case2() {
+        let got = hmac_sha256_hex(b"Jefe", b"what do ya want for nothing?");
+        assert_eq!(
+            got,
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+    }
+
+    #[test]
+    fn edge_proxy_sign_url_contains_valid_params_and_hmac() {
+        let cfg = EdgeProxyConfig {
+            base_url: "https://t1.bbbb.host/edge/media".to_string(),
+            secret: "test-secret".to_string(),
+            ttl_secs: 3600,
+        };
+        let signed = cfg.sign_url(
+            "https://upos-sz-mirrorali.bilivideo.com/v.m4s",
+            Some("https://upos-sz-mirrorcos.bilivideo.com/v.m4s"),
+        );
+        let parsed = url::Url::parse(&signed).expect("valid signed URL");
+        assert_eq!(parsed.host_str(), Some("t1.bbbb.host"));
+        assert_eq!(parsed.path(), "/edge/media");
+        let params: HashMap<_, _> = parsed.query_pairs().collect();
+        let u = params.get("u").expect("u param");
+        let f = params.get("f").expect("f param");
+        let exp = params.get("exp").expect("exp param");
+        let sig = params.get("sig").expect("sig param");
+        let expected = hmac_sha256_hex(
+            cfg.secret.as_bytes(),
+            format!("{u}|{f}|{exp}").as_bytes(),
+        );
+        assert_eq!(sig.as_ref(), expected);
+    }
+}

@@ -79,6 +79,16 @@ location /api/rooms/ {
 
 On Tencent EdgeOne / Cloudflare, enable **WebSocket** in the domain settings for native WS; otherwise Velvet will operate seamlessly over the SSE + POST fallback.
 
+## Edge Media Proxy (Zero Home Upload)
+
+To offload Bilibili DASH video/audio streaming from the home server to an edge node (e.g., Alibaba Cloud ESA Edge Routine), deploy [`edge/media-proxy.js`](edge/media-proxy.js) on a route such as `https://your-domain/edge/media` with the shared secret `VELVET_EDGE_PROXY_SECRET`, then configure the backend environment:
+
+- `VELVET_EDGE_PROXY_URL` — Public URL of the deployed Edge Routine (e.g., `https://t1.example.com/edge/media`).
+- `VELVET_EDGE_PROXY_SECRET` — Shared HMAC-SHA256 secret matching the Edge Routine secret.
+- `VELVET_EDGE_PROXY_TTL_SECS` — Optional signed URL lifetime in seconds (default: `10800`).
+
+When enabled, `velvet-server` signs `<BaseURL>` entries in generated MPD manifests with HMAC-SHA256 (`?u=<b64url>&[f=<b64url>&]exp=<unix>&sig=<hex>`) and the edge node streams `Range`/`206` segments directly from the upstream media CDN with an allowlisted host policy and `Cache-Control: public, max-age=1800`. When unset, playback falls back to the built-in `/api/media/segment/{token}` proxy (now forcing `Cache-Control: public, max-age=1800`).
+
 ## Media Providers & Accounts
 
 The **Media Providers** modal is organized into 3 dedicated tabs: **`Bilibili Accounts`** | **`OpenList / AList`** | **`Local Directory`**. The in-room **Add Media** picker is split into 4 focused tabs: **`Bilibili`** | **`OpenList / AList`** | **`Local Library`** | **`Direct URL`**.
