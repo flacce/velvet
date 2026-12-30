@@ -411,30 +411,40 @@ impl Storage {
         let mut deleted_total = 0usize;
 
         for chunk in item_ids.chunks(500) {
-            let placeholders = std::iter::repeat_n("?", chunk.len())
-                .collect::<Vec<_>>()
-                .join(", ");
-
-            let del_sql = format!(
-                "DELETE FROM playlist_items WHERE room_id = ? AND id IN ({placeholders})"
-            );
-            let mut del_q = sqlx::query(&del_sql).bind(&room_id_str);
+            let mut del_qb: sqlx::QueryBuilder<'_, sqlx::Sqlite> =
+                sqlx::QueryBuilder::new("DELETE FROM playlist_items WHERE room_id = ");
+            del_qb.push_bind(&room_id_str);
+            del_qb.push(" AND id IN (");
+            let mut del_sep = del_qb.separated(", ");
             for id in chunk {
-                del_q = del_q.bind(id.to_string());
+                del_sep.push_bind(id.to_string());
             }
-            let res = del_q.execute(&mut *tx).await.map_err(map_sqlx_err)?;
+            del_sep.push_unseparated(")");
+            let res = del_qb
+                .build()
+                .execute(&mut *tx)
+                .await
+                .map_err(map_sqlx_err)?;
             deleted_total += res.rows_affected() as usize;
 
             if res.rows_affected() > 0 {
-                let upd_sql = format!(
-                    "UPDATE rooms SET current_media_id = NULL, updated_at = ?
-                     WHERE id = ? AND current_media_id IN ({placeholders})"
+                let mut upd_qb: sqlx::QueryBuilder<'_, sqlx::Sqlite> = sqlx::QueryBuilder::new(
+                    "UPDATE rooms SET current_media_id = NULL, updated_at = ",
                 );
-                let mut upd_q = sqlx::query(&upd_sql).bind(&now_str).bind(&room_id_str);
+                upd_qb.push_bind(&now_str);
+                upd_qb.push(" WHERE id = ");
+                upd_qb.push_bind(&room_id_str);
+                upd_qb.push(" AND current_media_id IN (");
+                let mut upd_sep = upd_qb.separated(", ");
                 for id in chunk {
-                    upd_q = upd_q.bind(id.to_string());
+                    upd_sep.push_bind(id.to_string());
                 }
-                upd_q.execute(&mut *tx).await.map_err(map_sqlx_err)?;
+                upd_sep.push_unseparated(")");
+                upd_qb
+                    .build()
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(map_sqlx_err)?;
             }
         }
 
