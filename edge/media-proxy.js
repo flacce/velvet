@@ -21,6 +21,7 @@ const DEFAULT_ALLOWED_SUFFIXES = [
   ".bilivideo.cn",
   ".akamaized.net",
   ".hdslb.com",
+  ".mountaintoys.cn",
   ".quark.cn",
 ];
 
@@ -157,7 +158,8 @@ function shouldSendBiliReferer(targetUrl) {
       host.endsWith(".bilivideo.com") ||
       host.endsWith(".bilivideo.cn") ||
       host.endsWith(".hdslb.com") ||
-      host.endsWith(".akamaized.net")
+      host.endsWith(".akamaized.net") ||
+      host.endsWith(".mountaintoys.cn")
     );
   } catch {
     return false;
