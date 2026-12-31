@@ -765,6 +765,21 @@ pub fn RoomView(
                            on:canplay=on_canplay on:ended=on_ended
                            on:error=on_error></video>
                     <canvas id="r-dm-canvas"></canvas>
+                    <Show when=move || ctx.web_fullscreen.get()>
+                        <button type="button" id="r-exit-webfs-btn"
+                                class="web-fs-exit-btn"
+                                title=move || lang.get().pick("退出全屏", "Exit Fullscreen")
+                                aria-label=move || lang.get().pick("退出全屏", "Exit Fullscreen")
+                                on:pointerdown=move |ev| ev.stop_propagation()
+                                on:pointerup=move |ev| ev.stop_propagation()
+                                on:click=move |ev| {
+                                    ev.stop_propagation();
+                                    ctx.toggle_fullscreen();
+                                }>
+                            {icon("exitfs", true)}
+                            <span>{move || lang.get().pick("退出全屏", "Exit")}</span>
+                        </button>
+                    </Show>
                     <Show when=move || ctx.controls_locked.get()>
                         <button type="button" id="r-unlock-btn"
                                 class="stage-lock-btn"

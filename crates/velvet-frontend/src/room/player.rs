@@ -331,7 +331,7 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
                             on:click=move |_| {
                                 ctx.toggle_fullscreen();
                             }>
-                        {icon("fullscreen", true)}
+                        {move || if ctx.web_fullscreen.get() { icon("exitfs", true).into_any() } else { icon("fullscreen", true).into_any() }}
                     </button>
                 </div>
             </div>
