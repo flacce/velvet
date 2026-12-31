@@ -89,6 +89,7 @@ pub fn RoomView(
         rate: RwSignal::new(1.0),
         theater: RwSignal::new(initial_theater),
         web_fullscreen: RwSignal::new(false),
+        rotated_fullscreen: RwSignal::new(false),
         engine_hint: RwSignal::new("native".to_string()),
         res_label: RwSignal::new(String::new()),
         hud_text: RwSignal::new(None),
@@ -262,6 +263,7 @@ pub fn RoomView(
                     ctx.show_shortcuts.set(false);
                 } else if ctx.web_fullscreen.get_untracked() {
                     ctx.web_fullscreen.set(false);
+                    ctx.rotated_fullscreen.set(false);
                     dom::unlock_screen_orientation();
                 }
             }
@@ -751,12 +753,13 @@ pub fn RoomView(
                      class:idle=move || ctx.controls_idle.get() || ctx.controls_locked.get()
                      class:locked=move || ctx.controls_locked.get()
                      class:web-fs=move || ctx.web_fullscreen.get()
+                     class:rotated=move || ctx.web_fullscreen.get() && ctx.rotated_fullscreen.get()
                      on:pointermove=move |ev| {
                          if ev.pointer_type() == "mouse" {
                              ctx.wake_controls();
                          }
                      }>
-                    <video id="r-video" playsinline crossorigin="anonymous" style="cursor:pointer"
+                    <video id="r-video" playsinline webkit-playsinline="" crossorigin="anonymous" style="cursor:pointer"
                            on:pointerdown=on_video_pointerdown
                            on:pointerup=on_video_pointerup
                            on:click=on_video_click
@@ -766,19 +769,57 @@ pub fn RoomView(
                            on:error=on_error></video>
                     <canvas id="r-dm-canvas"></canvas>
                     <Show when=move || ctx.web_fullscreen.get()>
-                        <button type="button" id="r-exit-webfs-btn"
-                                class="web-fs-exit-btn"
-                                title=move || lang.get().pick("退出全屏", "Exit Fullscreen")
-                                aria-label=move || lang.get().pick("退出全屏", "Exit Fullscreen")
-                                on:pointerdown=move |ev| ev.stop_propagation()
-                                on:pointerup=move |ev| ev.stop_propagation()
-                                on:click=move |ev| {
-                                    ev.stop_propagation();
-                                    ctx.toggle_fullscreen();
-                                }>
-                            {icon("exitfs", true)}
-                            <span>{move || lang.get().pick("退出全屏", "Exit")}</span>
-                        </button>
+                        <div class="web-fs-bar"
+                             on:pointerdown=move |ev| ev.stop_propagation()
+                             on:pointerup=move |ev| ev.stop_propagation()>
+                            <button type="button" id="r-exit-webfs-btn"
+                                    class="web-fs-exit-btn"
+                                    title=move || lang.get().pick("退出全屏", "Exit Fullscreen")
+                                    aria-label=move || lang.get().pick("退出全屏", "Exit Fullscreen")
+                                    on:click=move |ev| {
+                                        ev.stop_propagation();
+                                        ctx.toggle_fullscreen();
+                                    }>
+                                {icon("exitfs", true)}
+                                <span>{move || lang.get().pick("退出全屏", "Exit")}</span>
+                            </button>
+                            <button type="button" id="r-rotate-webfs-btn"
+                                    class="web-fs-exit-btn"
+                                    title=move || if ctx.rotated_fullscreen.get() {
+                                        lang.get().pick("恢复竖屏", "Portrait")
+                                    } else {
+                                        lang.get().pick("横屏旋转", "Rotate Landscape")
+                                    }
+                                    aria-label=move || if ctx.rotated_fullscreen.get() {
+                                        lang.get().pick("恢复竖屏", "Portrait")
+                                    } else {
+                                        lang.get().pick("横屏旋转", "Rotate Landscape")
+                                    }
+                                    on:click=move |ev| {
+                                        ev.stop_propagation();
+                                        ctx.toggle_rotated_fullscreen();
+                                    }>
+                                {icon("theater", true)}
+                                <span>{move || if ctx.rotated_fullscreen.get() {
+                                    lang.get().pick("竖屏", "Portrait")
+                                } else {
+                                    lang.get().pick("横屏", "Landscape")
+                                }}</span>
+                            </button>
+                            <Show when=move || dom::supports_webkit_video_fullscreen("r-video")>
+                                <button type="button" id="r-native-webfs-btn"
+                                        class="web-fs-exit-btn"
+                                        title=move || lang.get().pick("系统原生全屏（无弹幕）", "Native Video Fullscreen (no danmaku)")
+                                        aria-label=move || lang.get().pick("系统原生全屏", "Native Fullscreen")
+                                        on:click=move |ev| {
+                                            ev.stop_propagation();
+                                            let _ = dom::try_webkit_video_fullscreen("r-video");
+                                        }>
+                                    {icon("fullscreen", true)}
+                                    <span>{move || lang.get().pick("原生", "Native")}</span>
+                                </button>
+                            </Show>
+                        </div>
                     </Show>
                     <Show when=move || ctx.controls_locked.get()>
                         <button type="button" id="r-unlock-btn"

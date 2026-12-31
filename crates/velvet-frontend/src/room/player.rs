@@ -44,7 +44,11 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
             .current_target()
             .and_then(|t| t.dyn_into::<web_sys::Element>().ok())?;
         let rect = target.get_bounding_client_rect();
-        let pct = ((ev.client_x() as f64 - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
+        let pct = if ctx.web_fullscreen.get_untracked() && ctx.rotated_fullscreen.get_untracked() {
+            ((ev.client_y() as f64 - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0)
+        } else {
+            ((ev.client_x() as f64 - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0)
+        };
         Some(pct * dur)
     };
 

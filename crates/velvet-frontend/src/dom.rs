@@ -46,6 +46,37 @@ pub fn try_request_element_fullscreen(element_id: &str) -> bool {
     fs_enabled && has_req && el.request_fullscreen().is_ok()
 }
 
+/// Returns `true` when the video element exposes iOS Safari's `webkitEnterFullscreen` API.
+/// Always returns `false` on Android Chrome and standard desktop browsers.
+pub fn supports_webkit_video_fullscreen(video_id: &str) -> bool {
+    let Some(el) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id(video_id))
+    else {
+        return false;
+    };
+    js_sys::Reflect::get(&el, &"webkitEnterFullscreen".into())
+        .ok()
+        .is_some_and(|v| v.is_function())
+}
+
+/// Invokes iOS Safari's native `<video>` fullscreen synchronously inside a user gesture.
+pub fn try_webkit_video_fullscreen(video_id: &str) -> bool {
+    let Some(el) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id(video_id))
+    else {
+        return false;
+    };
+    let Ok(func_val) = js_sys::Reflect::get(&el, &"webkitEnterFullscreen".into()) else {
+        return false;
+    };
+    let Some(func) = func_val.dyn_ref::<js_sys::Function>() else {
+        return false;
+    };
+    func.call0(&el).is_ok()
+}
+
 pub fn toggle_picture_in_picture(video: &HtmlVideoElement) {
     let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
         return;

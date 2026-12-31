@@ -70,6 +70,7 @@ pub struct RoomCtx {
     pub rate: RwSignal<f64>,
     pub theater: RwSignal<bool>,
     pub web_fullscreen: RwSignal<bool>,
+    pub rotated_fullscreen: RwSignal<bool>,
     pub engine_hint: RwSignal<String>,
     pub res_label: RwSignal<String>,
     pub hud_text: RwSignal<Option<String>>,
@@ -324,18 +325,29 @@ impl RoomCtx {
         if doc.fullscreen_element().is_some() {
             doc.exit_fullscreen();
             self.web_fullscreen.set(false);
+            self.rotated_fullscreen.set(false);
             dom::unlock_screen_orientation();
             return;
         }
         if self.web_fullscreen.get_untracked() {
             self.web_fullscreen.set(false);
+            self.rotated_fullscreen.set(false);
             dom::unlock_screen_orientation();
             return;
         }
         if !dom::try_request_element_fullscreen("r-stage") {
             self.web_fullscreen.set(true);
+            self.rotated_fullscreen.set(false);
         }
         dom::lock_landscape_orientation();
+        self.wake_controls();
+    }
+
+    pub fn toggle_rotated_fullscreen(&self) {
+        if !self.web_fullscreen.get_untracked() {
+            return;
+        }
+        self.rotated_fullscreen.update(|r| *r = !*r);
         self.wake_controls();
     }
 }

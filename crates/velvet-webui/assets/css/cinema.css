@@ -113,11 +113,27 @@
   width: 100%; height: 100%; max-height: none;
   border-radius: 0; border: none; aspect-ratio: auto; box-shadow: none;
 }
-.web-fs-exit-btn {
+.stage.web-fs.rotated {
+  top: 50%; left: 50%; right: auto; bottom: auto;
+  width: 100dvh; height: 100vw;
+  transform: translate(-50%, -50%) rotate(90deg);
+  transform-origin: center center;
+}
+.web-fs-bar {
   position: absolute;
   top: max(14px, env(safe-area-inset-top));
   left: max(14px, env(safe-area-inset-left));
   z-index: 10;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.stage.web-fs.rotated .web-fs-bar {
+  top: max(14px, env(safe-area-inset-left));
+  left: max(14px, env(safe-area-inset-top));
+}
+.stage.web-fs.rotated .player-dock {
+  padding: 24px max(16px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-top));
+}
+.web-fs-exit-btn {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 7px 12px; border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.25);
@@ -131,8 +147,8 @@
   background: rgba(14, 165, 233, 0.35);
   border-color: rgba(45, 212, 191, 0.65);
 }
-.stage.web-fs.idle .web-fs-exit-btn { opacity: 0.45; }
-.stage.web-fs.locked .web-fs-exit-btn { opacity: 0.25; }
+.stage.web-fs.idle .web-fs-bar { opacity: 0.45; }
+.stage.web-fs.locked .web-fs-bar { opacity: 0.25; }
 body:has(.stage.web-fs) { overflow: hidden; overscroll-behavior: none; }
 .stage:fullscreen .player-dock,
 .stage.web-fs .player-dock {
