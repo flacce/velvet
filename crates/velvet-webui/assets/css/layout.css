@@ -1,6 +1,6 @@
 /* Base layout, glassmorphic chrome, controls */
 *, *::before, *::after { box-sizing: border-box; }
-html, body { margin: 0; min-height: 100%; }
+html, body { margin: 0; min-height: 100%; max-width: 100%; overflow-x: clip; }
 body {
   background-color: var(--bg);
   background-image:
