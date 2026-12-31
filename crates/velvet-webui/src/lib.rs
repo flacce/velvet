@@ -162,7 +162,6 @@ mod tests {
             "/manifest.json",
             "/vendor/hls-1.7.4.min.js",
             "/vendor/mpegts-1.8.2.js",
-            "/vendor/dash-5.3.0.min.js",
         ];
 
         for path in required {

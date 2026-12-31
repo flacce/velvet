@@ -34,6 +34,9 @@ All notable changes to **Velvet** will be documented in this file.
   - Cleared `bili_default_play_provider_id` and invalidated `resolve_cache` on the server when the global default Bilibili provider is deleted.
 
 ### Changed
+- **Retired `dash-5.3.0.min.js` (`831 KB`)**: Removed the vendored `dash.js` bundle and its fallback loader in `bridge.rs` / `room/ws.rs` / `velvet-webui`; Bilibili DASH playback now runs exclusively on the pure-Rust WASM MSE engine (`rust_mse`) with explicit toast and console warnings on unsupported streams.
+- **Mobile iOS player fixes**: Changed `.watch` / `.watch.theater` grid columns to `minmax(0, 1fr)` with `overflow-x: clip` to prevent horizontal blowout, added a safe-area-aware top-left `#r-exit-webfs-btn` button for CSS web-fullscreen, swapped the dock button icon to `exitfs`, and switched `.stage.web-fs` to `inset: 0; width: 100%; height: 100%;`.
+- **ESA Edge Routine Bilibili mirror allowlist**: Added `.mountaintoys.cn` to `DEFAULT_ALLOWED_SUFFIXES` and `shouldSendBiliReferer` in `edge/media-proxy.js`.
 - **Pure-Rust media bridge & zero-warning frontend**:
   - Replaced legacy `media_bridge.js` and `crates/velvet-webui/assets/js/player.js` with pure-Rust/WASM [`crates/velvet-frontend/src/bridge.rs`](crates/velvet-frontend/src/bridge.rs) (lazy vendor loading, `<track>` subtitles, `dash.js` error events, generational detach cancellation), removing the extra boot script request and bringing Velvet itself to **95.12% Rust** (0 bytes of app JS; **94.17%** including `edge/media-proxy.js`).
   - Removed unused `CDN_KEY` / `BILI_PLAY_PID_KEY` constants in `velvet-frontend/src/storage.rs` and handled all `sleep_ms` `Result`s in `velvet-frontend/src/mse.rs` for zero frontend compiler warnings.

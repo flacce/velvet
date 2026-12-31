@@ -1,6 +1,6 @@
 //! Pure-Rust media player bridge replacing the legacy `media_bridge.js` / `js/player.js`.
-//! Handles subtitle `<track>` injection, lazy loading of vendored `hls.js` / `mpegts.js` /
-//! `dash.js` fallback engines, and generational detach cancellation directly in WASM.
+//! Handles subtitle `<track>` injection, lazy loading of vendored `hls.js` / `mpegts.js`
+//! engines, and generational detach cancellation directly in WASM.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -17,7 +17,6 @@ struct BridgeState {
     video_id: Option<String>,
     hls: Option<JsValue>,
     mpegts: Option<JsValue>,
-    dash: Option<JsValue>,
     attach_gen: u64,
     loaded_scripts: HashSet<String>,
 }
@@ -57,29 +56,6 @@ fn call_method1(target: &JsValue, name: &str, arg0: &JsValue) -> Result<JsValue,
     let func = Reflect::get(target, &JsValue::from_str(name))?
         .dyn_into::<Function>()?;
     func.call1(target, arg0)
-}
-
-fn call_method2(
-    target: &JsValue,
-    name: &str,
-    arg0: &JsValue,
-    arg1: &JsValue,
-) -> Result<JsValue, JsValue> {
-    let func = Reflect::get(target, &JsValue::from_str(name))?
-        .dyn_into::<Function>()?;
-    func.call2(target, arg0, arg1)
-}
-
-fn call_method3(
-    target: &JsValue,
-    name: &str,
-    arg0: &JsValue,
-    arg1: &JsValue,
-    arg2: &JsValue,
-) -> Result<JsValue, JsValue> {
-    let func = Reflect::get(target, &JsValue::from_str(name))?
-        .dyn_into::<Function>()?;
-    func.call3(target, arg0, arg1, arg2)
 }
 
 fn is_supported(global: &JsValue) -> bool {
@@ -168,21 +144,18 @@ fn apply_subtitles(video: &HtmlVideoElement, subtitles_json: &str) {
 }
 
 fn detach_inner(internal: bool) {
-    let (hls, mpegts, dash) = STATE.with(|s| {
+    let (hls, mpegts) = STATE.with(|s| {
         let mut st = s.borrow_mut();
         if !internal {
             st.attach_gen = st.attach_gen.wrapping_add(1);
         }
-        (st.hls.take(), st.mpegts.take(), st.dash.take())
+        (st.hls.take(), st.mpegts.take())
     });
     if let Some(h) = hls {
         let _ = call_method0(&h, "destroy");
     }
     if let Some(m) = mpegts {
         let _ = call_method0(&m, "destroy");
-    }
-    if let Some(d) = dash {
-        let _ = call_method0(&d, "reset");
     }
     if let Some(video) = get_video_el() {
         let _ = video.remove_attribute("src");
@@ -279,89 +252,6 @@ pub async fn bridge_attach(url: &str, engine_hint: &str, subtitles_json: &str) {
                 STATE.with(|s| s.borrow_mut().mpegts = Some(player));
                 return;
             }
-        }
-    }
-
-    if engine_hint == "dash_js" && load_vendor("/vendor/dash-5.3.0.min.js").await.is_ok() {
-        if STATE.with(|s| s.borrow().attach_gen != cur_gen) {
-            return;
-        }
-        if let Ok(dashjs) = Reflect::get(&window_js, &JsValue::from_str("dashjs"))
-            && let Ok(mp) = call_method0(&dashjs, "MediaPlayer")
-            && let Ok(player) = call_method0(&mp, "create")
-        {
-            let auto_switch = Object::new();
-            let _ = Reflect::set(&auto_switch, &JsValue::from_str("video"), &JsValue::TRUE);
-            let _ = Reflect::set(&auto_switch, &JsValue::from_str("audio"), &JsValue::TRUE);
-            let abr = Object::new();
-            let _ = Reflect::set(&abr, &JsValue::from_str("autoSwitchBitrate"), auto_switch.as_ref());
-            let _ = Reflect::set(
-                &abr,
-                &JsValue::from_str("usePixelRatioInLimitBitrateByPortal"),
-                &JsValue::TRUE,
-            );
-            let buffer = Object::new();
-            let _ = Reflect::set(&buffer, &JsValue::from_str("fastSwitchEnabled"), &JsValue::TRUE);
-            let _ = Reflect::set(
-                &buffer,
-                &JsValue::from_str("bufferTimeAtTopQuality"),
-                &JsValue::from_f64(20.0),
-            );
-            let streaming = Object::new();
-            let _ = Reflect::set(&streaming, &JsValue::from_str("abr"), abr.as_ref());
-            let _ = Reflect::set(&streaming, &JsValue::from_str("buffer"), buffer.as_ref());
-            let settings = Object::new();
-            let _ = Reflect::set(&settings, &JsValue::from_str("streaming"), streaming.as_ref());
-            let _ = call_method1(&player, "updateSettings", settings.as_ref());
-
-            if let Ok(events) = Reflect::get(&mp, &JsValue::from_str("events"))
-                && let Ok(err_ev) = Reflect::get(&events, &JsValue::from_str("ERROR"))
-                && err_ev.is_string()
-            {
-                let video_for_err = video.clone();
-                let on_err = Closure::<dyn FnMut(JsValue)>::new(move |ev: JsValue| {
-                    let detail = Reflect::get(&ev, &JsValue::from_str("error"))
-                        .ok()
-                        .and_then(|e| Reflect::get(&e, &JsValue::from_str("message")).ok())
-                        .and_then(|v| v.as_string())
-                        .or_else(|| {
-                            Reflect::get(&ev, &JsValue::from_str("event"))
-                                .ok()
-                                .and_then(|e| Reflect::get(&e, &JsValue::from_str("message")).ok())
-                                .and_then(|v| v.as_string())
-                        })
-                        .or_else(|| {
-                            Reflect::get(&ev, &JsValue::from_str("type"))
-                                .ok()
-                                .and_then(|v| v.as_string())
-                        })
-                        .unwrap_or_else(|| "dash.js playback error".to_string());
-                    let init = Object::new();
-                    let _ = Reflect::set(&init, &JsValue::from_str("detail"), &JsValue::from_str(&detail));
-                    if let Some(win) = web_sys::window()
-                        && let Ok(ce_ctor) = Reflect::get(win.as_ref(), &JsValue::from_str("CustomEvent"))
-                        && let Some(ctor_fn) = ce_ctor.dyn_ref::<Function>()
-                        && let Ok(ce) = Reflect::construct(
-                            ctor_fn,
-                            &js_sys::Array::of2(&JsValue::from_str("velvet-player-error"), init.as_ref()),
-                        )
-                    {
-                        let _ = call_method1(video_for_err.as_ref(), "dispatchEvent", &ce);
-                    }
-                });
-                let _ = call_method2(&player, "on", &err_ev, on_err.as_ref().unchecked_ref());
-                on_err.forget();
-            }
-
-            let _ = call_method3(
-                &player,
-                "initialize",
-                video.as_ref(),
-                &JsValue::from_str(url),
-                &JsValue::FALSE,
-            );
-            STATE.with(|s| s.borrow_mut().dash = Some(player));
-            return;
         }
     }
 
