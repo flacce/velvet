@@ -52,7 +52,7 @@ velvet admin --db velvet.db --user root --password "new-secret"
 ### Multi-Account & Private Cinema Access
 
 - **Public registration**: **Disabled by default** (`--allow-registration false`). Administrators can toggle it live at any time inside **Account Management** (`GET/PUT /api/admin/settings`, persisted in SQLite `app_meta`).
-- **Auth rate limiting**: `/api/auth/login` and `/api/auth/register` enforce an in-memory per-IP sliding window (`20 req / 60s`, returning HTTP `429` with `RATE_LIMITED`). Client IP resolves from `X-Forwarded-For`, `X-Real-IP`, or socket `ConnectInfo`.
+- **Auth rate limiting**: `/api/auth/login` and `/api/auth/register` enforce an in-memory per-IP sliding window (`20 req / 60s`, returning HTTP `429` with `RATE_LIMITED`). Client IP resolves from `Ali-CDN-Real-IP`, `EO-Connecting-IP`, `CF-Connecting-IP`, `True-Client-IP`, `X-Forwarded-For`, `X-Real-IP`, or socket `ConnectInfo`.
 - **Self-service password change**: Logged-in users can click their username in the top bar to change their password (`POST /api/auth/password`).
 - **Admin account management**: Administrators see **Account Management** in the top bar to list, create, ban/unban, promote/demote, reset passwords, and delete accounts (`GET/POST /api/admin/users`, `PUT/DELETE /api/admin/users/{id}`). The last active administrator cannot be deleted, banned, or demoted.
 

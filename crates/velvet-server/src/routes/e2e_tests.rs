@@ -370,6 +370,38 @@ async fn e2e_auth_rate_limit_returns_429() {
     assert_eq!(body["status"], 429);
 }
 
+#[test]
+fn client_ip_prefers_cdn_real_ip_headers() {
+    let mut headers = http::HeaderMap::new();
+    headers.insert("x-real-ip", "198.51.100.2".parse().unwrap());
+    headers.insert(
+        "x-forwarded-for",
+        "203.0.113.10, 198.51.100.2".parse().unwrap(),
+    );
+    assert_eq!(
+        crate::routes::auth::extract_client_ip(&headers, None),
+        "203.0.113.10"
+    );
+
+    headers.insert("cf-connecting-ip", "203.0.113.30".parse().unwrap());
+    assert_eq!(
+        crate::routes::auth::extract_client_ip(&headers, None),
+        "203.0.113.30"
+    );
+
+    headers.insert("eo-connecting-ip", "203.0.113.20".parse().unwrap());
+    assert_eq!(
+        crate::routes::auth::extract_client_ip(&headers, None),
+        "203.0.113.20"
+    );
+
+    headers.insert("ali-cdn-real-ip", "203.0.113.40".parse().unwrap());
+    assert_eq!(
+        crate::routes::auth::extract_client_ip(&headers, None),
+        "203.0.113.40"
+    );
+}
+
 #[tokio::test]
 async fn e2e_sse_fallback_and_post_events() {
     let srv = TestServer::spawn(true).await;

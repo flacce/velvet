@@ -58,48 +58,60 @@ pub async fn info(State(state): State<AppState>) -> ApiResult<Json<ServerInfoRes
     }))
 }
 
-/// Best-effort client IP extractor supporting proxy headers and optional `ConnectInfo`.
+/// Best-effort client IP extractor supporting CDN/proxy headers and optional `ConnectInfo`.
 pub struct ClientIp(pub String);
+
+fn first_header_value(headers: &http::HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+pub(crate) fn extract_client_ip(headers: &http::HeaderMap, connect_ip: Option<SocketAddr>) -> String {
+    const CDN_REAL_IP_HEADERS: &[&str] = &[
+        "ali-cdn-real-ip",
+        "eo-connecting-ip",
+        "cf-connecting-ip",
+        "true-client-ip",
+    ];
+
+    for name in CDN_REAL_IP_HEADERS {
+        if let Some(ip) = first_header_value(headers, name) {
+            return ip;
+        }
+    }
+
+    if let Some(ip) = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return ip.to_string();
+    }
+
+    if let Some(ip) = first_header_value(headers, "x-real-ip") {
+        return ip;
+    }
+
+    connect_ip
+        .map(|ci| ci.ip().to_string())
+        .unwrap_or_else(|| "unknown".to_string())
+}
 
 impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let eo_ip = parts
-            .headers
-            .get("eo-connecting-ip")
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-
-        let forwarded = parts
-            .headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.split(',').next())
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-
-        let ip = eo_ip
-            .or(forwarded)
-            .or_else(|| {
-                parts
-                    .headers
-                    .get("x-real-ip")
-                    .and_then(|v| v.to_str().ok())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-            })
-            .map(str::to_string)
-            .or_else(|| {
-                parts
-                    .extensions
-                    .get::<ConnectInfo<SocketAddr>>()
-                    .map(|ci| ci.0.ip().to_string())
-            })
-            .unwrap_or_else(|| "unknown".to_string());
-
-        Ok(Self(ip))
+        let connect_ip = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|ci| ci.0);
+        Ok(Self(extract_client_ip(&parts.headers, connect_ip)))
     }
 }
 
