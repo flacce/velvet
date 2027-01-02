@@ -14,7 +14,7 @@ body {
   padding-bottom: env(safe-area-inset-bottom);
 }
 a { color: var(--accent2); text-decoration: none; }
-button, a, .click, .room-card, .swatch, .switch { -webkit-tap-highlight-color: transparent; }
+button, a, .click, .room-card, .swatch, .switch { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 #boot-loader {
   position: fixed; inset: 0; display: grid; place-items: center;
   background: var(--bg); color: var(--dim); z-index: 100;
@@ -247,7 +247,7 @@ label > input, label > select { margin-top: 5px; }
   #brand small { display: none; }
   #topnav { gap: 4px; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   #topnav::-webkit-scrollbar { display: none; }
-  #topnav .btn { padding: 6px 8px; flex-shrink: 0; }
+  #topnav .btn { padding: 6px 8px; flex-shrink: 0; user-select: none; -webkit-user-select: none; }
   #topnav .btn span { display: none; }
   #whoami { padding: 6px 8px; max-width: 112px; }
   #whoami span { display: inline; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }

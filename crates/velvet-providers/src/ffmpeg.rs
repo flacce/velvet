@@ -109,8 +109,17 @@ pub async fn probe_media(input: &str, headers: &BTreeMap<String, String>) -> App
         "-show_format",
         "-show_streams",
     ]);
-    if is_http_url(input) && !headers.is_empty() {
-        cmd.arg("-headers").arg(format_ffmpeg_headers(headers));
+    if is_http_url(input) {
+        if !headers
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case("user-agent"))
+        {
+            cmd.arg("-user_agent")
+                .arg(velvet_common::DEFAULT_BROWSER_USER_AGENT);
+        }
+        if !headers.is_empty() {
+            cmd.arg("-headers").arg(format_ffmpeg_headers(headers));
+        }
     }
     cmd.arg(input);
     cmd.stdin(Stdio::null())
@@ -213,8 +222,28 @@ pub fn spawn_remux(opts: RemuxOptions) -> AppResult<RemuxStream> {
     let mut cmd = Command::new(&caps.ffmpeg_path);
     cmd.args(["-hide_banner", "-loglevel", "error"]);
 
-    if is_http_url(&opts.input) && !opts.headers.is_empty() {
-        cmd.arg("-headers").arg(format_ffmpeg_headers(&opts.headers));
+    if is_http_url(&opts.input) {
+        cmd.args([
+            "-reconnect",
+            "1",
+            "-reconnect_streamed",
+            "1",
+            "-reconnect_on_network_error",
+            "1",
+            "-reconnect_delay_max",
+            "5",
+        ]);
+        if !opts
+            .headers
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case("user-agent"))
+        {
+            cmd.arg("-user_agent")
+                .arg(velvet_common::DEFAULT_BROWSER_USER_AGENT);
+        }
+        if !opts.headers.is_empty() {
+            cmd.arg("-headers").arg(format_ffmpeg_headers(&opts.headers));
+        }
     }
 
     if let Some(seek) = opts.seek_secs
@@ -225,6 +254,8 @@ pub fn spawn_remux(opts: RemuxOptions) -> AppResult<RemuxStream> {
 
     let bitrate = opts.audio_bitrate.as_deref().unwrap_or("192k");
     cmd.args([
+        "-fflags",
+        "+genpts+discardcorrupt",
         "-i",
         &opts.input,
         "-map",
@@ -237,6 +268,8 @@ pub fn spawn_remux(opts: RemuxOptions) -> AppResult<RemuxStream> {
         "aac",
         "-b:a",
         bitrate,
+        "-max_muxing_queue_size",
+        "1024",
         "-movflags",
         "frag_keyframe+empty_moov+default_base_moof",
         "-f",
@@ -272,8 +305,17 @@ pub async fn extract_subtitle_vtt(
     let caps = detect_ffmpeg()?;
     let mut cmd = Command::new(&caps.ffmpeg_path);
     cmd.args(["-hide_banner", "-loglevel", "error"]);
-    if is_http_url(input) && !headers.is_empty() {
-        cmd.arg("-headers").arg(format_ffmpeg_headers(headers));
+    if is_http_url(input) {
+        if !headers
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case("user-agent"))
+        {
+            cmd.arg("-user_agent")
+                .arg(velvet_common::DEFAULT_BROWSER_USER_AGENT);
+        }
+        if !headers.is_empty() {
+            cmd.arg("-headers").arg(format_ffmpeg_headers(headers));
+        }
     }
     cmd.args([
         "-i",

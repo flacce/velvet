@@ -8,9 +8,9 @@ license.workspace = true
 velvet-common.workspace = true
 axum.workspace = true
 http.workspace = true
+flate2.workspace = true
 
 [build-dependencies]
-brotli.workspace = true
 flate2.workspace = true
 sha2.workspace = true
 hex.workspace = true

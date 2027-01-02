@@ -192,7 +192,7 @@ impl AppState {
         allow_registration: bool,
     ) -> Self {
         let http_client = reqwest::Client::builder()
-            .user_agent(concat!("velvet/", env!("CARGO_PKG_VERSION")))
+            .user_agent(velvet_common::DEFAULT_BROWSER_USER_AGENT)
             .redirect(reqwest::redirect::Policy::limited(5))
             .connect_timeout(Duration::from_secs(8))
             .pool_idle_timeout(Duration::from_secs(30))
@@ -226,7 +226,7 @@ impl AppState {
             storage,
             jwt,
             hub: Arc::new(RoomHub::new()),
-            providers: Arc::new(ProviderRegistry::new()),
+            providers: Arc::new(ProviderRegistry::with_shared_client(http_client.clone())),
             http_client,
             started_at: Instant::now(),
             allow_registration: Arc::new(AtomicBool::new(allow_registration)),

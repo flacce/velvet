@@ -400,6 +400,49 @@ fn client_ip_prefers_cdn_real_ip_headers() {
         crate::routes::auth::extract_client_ip(&headers, None),
         "203.0.113.40"
     );
+
+    // Invalid/forged non-IP values are skipped and fall back to next valid header / ConnectInfo.
+    let connect_ip: SocketAddr = "198.51.100.99:54321".parse().unwrap();
+    let mut bad = http::HeaderMap::new();
+    bad.insert("ali-cdn-real-ip", "not-an-ip".parse().unwrap());
+    bad.insert("eo-connecting-ip", "evil<script>".parse().unwrap());
+    bad.insert(
+        "x-forwarded-for",
+        "garbage, 203.0.113.55:8080, 198.51.100.2".parse().unwrap(),
+    );
+    assert_eq!(
+        crate::routes::auth::extract_client_ip(&bad, Some(connect_ip)),
+        "203.0.113.55"
+    );
+
+    // IPv6 and [IPv6]:port normalization.
+    let mut v6 = http::HeaderMap::new();
+    v6.insert("ali-cdn-real-ip", "[2001:0db8::1]:443".parse().unwrap());
+    assert_eq!(
+        crate::routes::auth::extract_client_ip(&v6, Some(connect_ip)),
+        "2001:db8::1"
+    );
+
+    // Trusted header allowlist ignores untrusted CDN headers.
+    let trusted = vec!["cf-connecting-ip".to_string()];
+    assert_eq!(
+        crate::routes::auth::extract_client_ip_with_trusted(
+            &headers,
+            Some(connect_ip),
+            Some(&trusted)
+        ),
+        "203.0.113.30"
+    );
+    let mut forged = http::HeaderMap::new();
+    forged.insert("ali-cdn-real-ip", "192.0.2.1".parse().unwrap());
+    assert_eq!(
+        crate::routes::auth::extract_client_ip_with_trusted(
+            &forged,
+            Some(connect_ip),
+            Some(&trusted)
+        ),
+        "198.51.100.99"
+    );
 }
 
 #[tokio::test]

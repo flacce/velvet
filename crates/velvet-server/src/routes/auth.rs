@@ -1,6 +1,7 @@
 //! Health, server info, authentication, and admin user management REST handlers.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::OnceLock;
 
 use axum::Json;
 use axum::extract::{ConnectInfo, FromRequestParts, Path, State};
@@ -61,46 +62,80 @@ pub async fn info(State(state): State<AppState>) -> ApiResult<Json<ServerInfoRes
 /// Best-effort client IP extractor supporting CDN/proxy headers and optional `ConnectInfo`.
 pub struct ClientIp(pub String);
 
-fn first_header_value(headers: &http::HeaderMap, name: &str) -> Option<String> {
-    headers
-        .get(name)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+fn parse_valid_ip(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(ip) = trimmed.parse::<IpAddr>() {
+        return Some(ip.to_string());
+    }
+    if let Ok(sock) = trimmed.parse::<SocketAddr>() {
+        return Some(sock.ip().to_string());
+    }
+    None
 }
 
-pub(crate) fn extract_client_ip(headers: &http::HeaderMap, connect_ip: Option<SocketAddr>) -> String {
-    const CDN_REAL_IP_HEADERS: &[&str] = &[
+fn header_client_ip(headers: &http::HeaderMap, name: &str) -> Option<String> {
+    let raw = headers.get(name)?.to_str().ok()?;
+    if name.eq_ignore_ascii_case("x-forwarded-for") {
+        raw.split(',').find_map(parse_valid_ip)
+    } else {
+        parse_valid_ip(raw)
+    }
+}
+
+fn configured_trusted_ip_headers() -> Option<&'static [String]> {
+    static TRUSTED: OnceLock<Option<Vec<String>>> = OnceLock::new();
+    TRUSTED
+        .get_or_init(|| {
+            let raw = std::env::var("VELVET_TRUSTED_IP_HEADER").ok()?;
+            let list: Vec<String> = raw
+                .split(',')
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if list.is_empty() { None } else { Some(list) }
+        })
+        .as_deref()
+}
+
+pub(crate) fn extract_client_ip_with_trusted(
+    headers: &http::HeaderMap,
+    connect_ip: Option<SocketAddr>,
+    trusted_headers: Option<&[String]>,
+) -> String {
+    const DEFAULT_IP_HEADERS: &[&str] = &[
         "ali-cdn-real-ip",
         "eo-connecting-ip",
         "cf-connecting-ip",
         "true-client-ip",
+        "x-forwarded-for",
+        "x-real-ip",
     ];
 
-    for name in CDN_REAL_IP_HEADERS {
-        if let Some(ip) = first_header_value(headers, name) {
-            return ip;
+    if let Some(list) = trusted_headers.filter(|l| !l.is_empty()) {
+        for name in list {
+            if let Some(ip) = header_client_ip(headers, name) {
+                return ip;
+            }
         }
-    }
-
-    if let Some(ip) = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split(',').next())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return ip.to_string();
-    }
-
-    if let Some(ip) = first_header_value(headers, "x-real-ip") {
-        return ip;
+    } else {
+        for name in DEFAULT_IP_HEADERS {
+            if let Some(ip) = header_client_ip(headers, name) {
+                return ip;
+            }
+        }
     }
 
     connect_ip
         .map(|ci| ci.ip().to_string())
         .unwrap_or_else(|| "unknown".to_string())
+}
+
+#[cfg(test)]
+pub(crate) fn extract_client_ip(headers: &http::HeaderMap, connect_ip: Option<SocketAddr>) -> String {
+    extract_client_ip_with_trusted(headers, connect_ip, None)
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
@@ -111,7 +146,11 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
             .extensions
             .get::<ConnectInfo<SocketAddr>>()
             .map(|ci| ci.0);
-        Ok(Self(extract_client_ip(&parts.headers, connect_ip)))
+        Ok(Self(extract_client_ip_with_trusted(
+            &parts.headers,
+            connect_ip,
+            configured_trusted_ip_headers(),
+        )))
     }
 }
 

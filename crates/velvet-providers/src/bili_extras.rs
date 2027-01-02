@@ -1,5 +1,7 @@
 //! Bilibili discovery feeds (recommended feed, watch history) and BSB SponsorBlock skip segments.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use velvet_common::{AppError, AppResult, ProviderConfig};
 
@@ -8,7 +10,15 @@ use crate::bilibili::{BilibiliProvider, parse_bilibili_id};
 
 const BILI_RCMD_API: &str = "https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd";
 const BILI_HISTORY_API: &str = "https://api.bilibili.com/x/web-interface/history/cursor";
-const BSB_SKIP_API: &str = "https://bsb.prts.cc/api/skipSegments";
+const BSB_SKIP_API: &str = "https://bsb-mesh01.mumudada.xyz/api/skipSegments";
+
+fn bsb_skip_api_url() -> String {
+    std::env::var("VELVET_BSB_API_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| BSB_SKIP_API.to_string())
+}
 
 /// Unified item returned by Bilibili recommended feed or watch history.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,7 +41,7 @@ pub struct BiliHistoryPage {
     pub cursor_view_at: i64,
 }
 
-/// Skip segment returned by Bilibili SponsorBlock (`https://bsb.prts.cc`).
+/// Skip segment returned by Bilibili SponsorBlock (`https://bsb-mesh01.mumudada.xyz`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BiliSponsorSegment {
     pub uuid: String,
@@ -297,22 +307,41 @@ impl BilibiliProvider {
         parse_history_json(&text)
     }
 
-    /// Fetches SponsorBlock skip segments from `https://bsb.prts.cc` for a Bilibili video target.
+    /// Fetches SponsorBlock skip segments from `VELVET_BSB_API_URL` (default `https://bsb-mesh01.mumudada.xyz/api/skipSegments`) for a Bilibili video target.
     pub async fn fetch_sponsor_segments(&self, target: &str) -> Vec<BiliSponsorSegment> {
         let Some(crate::bilibili::BiliVideoId::Bvid(bvid)) = parse_bilibili_id(target) else {
             return Vec::new();
         };
+        let api_base = bsb_skip_api_url();
         let url = format!(
-            "{BSB_SKIP_API}?videoID={bvid}&categories=%5B%22sponsor%22,%22selfpromo%22,%22interaction%22,%22intro%22,%22outro%22%5D"
+            "{api_base}?videoID={bvid}&categories=%5B%22sponsor%22,%22selfpromo%22,%22interaction%22,%22intro%22,%22outro%22%5D"
         );
-        let Ok(resp) = self.client.get(&url).send().await else {
-            return Vec::new();
+        let resp = match self
+            .client
+            .get(&url)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(err) => {
+                tracing::debug!(%err, %bvid, api = %api_base, "BSB sponsor segment request failed");
+                return Vec::new();
+            }
         };
-        if !resp.status().is_success() {
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
             return Vec::new();
         }
-        let Ok(text) = resp.text().await else {
+        if !resp.status().is_success() {
+            tracing::debug!(status = %resp.status(), %bvid, api = %api_base, "BSB sponsor segment request returned non-success");
             return Vec::new();
+        }
+        let text = match resp.text().await {
+            Ok(t) => t,
+            Err(err) => {
+                tracing::debug!(%err, %bvid, api = %api_base, "failed reading BSB sponsor segment body");
+                return Vec::new();
+            }
         };
         parse_sponsor_segments_json(&text)
     }

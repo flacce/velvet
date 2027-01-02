@@ -2,8 +2,8 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use uuid::Uuid;
 use velvet_common::models::{
-    MediaItem, MediaQualityOption, PlaybackEngineHint, PlaybackState, PlaylistItem, Room,
-    RoomMember,
+    MediaCdnOption, MediaItem, MediaQualityOption, PlaybackEngineHint, PlaybackState, PlaylistItem,
+    Room, RoomMember,
 };
 use velvet_common::ws::WsClientMsg;
 use web_sys::{EventSource, WebSocket};
@@ -11,7 +11,7 @@ use web_sys::{EventSource, WebSocket};
 use crate::api::{self, BiliSponsorSegment};
 use crate::dom;
 use crate::i18n::Lang;
-use crate::storage::{get_str, set_str, QN_KEY};
+use crate::storage::{get_str, set_str, QN_KEY, QUARK_ROUTE_KEY};
 
 pub const DM_COLORS: &[&str] = &["#ffffff", "#ff5a64", "#fbbf24", "#34d399", "#60a5fa", "#c084fc"];
 pub const PLAYBACK_RATES: &[f64] = &[0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
@@ -45,6 +45,7 @@ pub struct RoomCtx {
     pub last_revision: RwSignal<u64>,
     pub drift_secs: RwSignal<Option<f64>>,
     pub force_sync_next: RwSignal<bool>,
+    pub initial_sync_pending: RwSignal<bool>,
     pub ws_handle: StoredValue<Option<WebSocket>, LocalStorage>,
     pub sse_handle: StoredValue<Option<EventSource>, LocalStorage>,
     pub use_sse: RwSignal<bool>,
@@ -62,6 +63,9 @@ pub struct RoomCtx {
 
     // Player UI state
     pub playing: RwSignal<bool>,
+    pub buffering: RwSignal<bool>,
+    pub rate_menu_open: RwSignal<bool>,
+    pub last_auto_seek_ms: StoredValue<i64, LocalStorage>,
     pub current_time: RwSignal<f64>,
     pub duration: RwSignal<f64>,
     pub buffered_end: RwSignal<f64>,
@@ -86,6 +90,8 @@ pub struct RoomCtx {
     // Quality selector & BSB SponsorBlock
     pub qualities: RwSignal<Vec<MediaQualityOption>>,
     pub active_qn: RwSignal<Option<u32>>,
+    pub cdns: RwSignal<Vec<MediaCdnOption>>,
+    pub active_cdn: RwSignal<Option<String>>,
     pub sponsor_segments: RwSignal<Vec<BiliSponsorSegment>>,
     pub skipped_uuids: StoredValue<Vec<String>, LocalStorage>,
     pub skip_sponsor: RwSignal<bool>,
@@ -131,31 +137,37 @@ impl RoomCtx {
     }
 
     pub fn adjacent_episode_reactive(&self, offset: isize) -> Option<PlaylistItem> {
-        let cur = self.current_media.get()?;
-        let list = self.playlist.get();
-        let idx = list
-            .iter()
-            .position(|it| it.media.id == cur.id)
-            .or_else(|| list.iter().position(|it| it.media.source == cur.source))?;
-        let target = idx as isize + offset;
-        if target < 0 || (target as usize) >= list.len() {
-            return None;
-        }
-        Some(list[target as usize].clone())
+        self.current_media.with(|cur_opt| {
+            let cur = cur_opt.as_ref()?;
+            self.playlist.with(|list| {
+                let idx = list
+                    .iter()
+                    .position(|it| it.media.id == cur.id)
+                    .or_else(|| list.iter().position(|it| it.media.source == cur.source))?;
+                let target = idx as isize + offset;
+                if target < 0 || (target as usize) >= list.len() {
+                    return None;
+                }
+                Some(list[target as usize].clone())
+            })
+        })
     }
 
     pub fn adjacent_episode(&self, offset: isize) -> Option<PlaylistItem> {
-        let cur = self.current_media.get_untracked()?;
-        let list = self.playlist.get_untracked();
-        let idx = list
-            .iter()
-            .position(|it| it.media.id == cur.id)
-            .or_else(|| list.iter().position(|it| it.media.source == cur.source))?;
-        let target = idx as isize + offset;
-        if target < 0 || (target as usize) >= list.len() {
-            return None;
-        }
-        Some(list[target as usize].clone())
+        self.current_media.with_untracked(|cur_opt| {
+            let cur = cur_opt.as_ref()?;
+            self.playlist.with_untracked(|list| {
+                let idx = list
+                    .iter()
+                    .position(|it| it.media.id == cur.id)
+                    .or_else(|| list.iter().position(|it| it.media.source == cur.source))?;
+                let target = idx as isize + offset;
+                if target < 0 || (target as usize) >= list.len() {
+                    return None;
+                }
+                Some(list[target as usize].clone())
+            })
+        })
     }
 
     pub fn switch_episode(&self, offset: isize, lang: Lang, auto_play: bool) -> bool {
@@ -243,6 +255,15 @@ impl RoomCtx {
         set_str(QN_KEY, &qn.to_string());
     }
 
+    pub fn preferred_alist_route(&self) -> Option<String> {
+        get_str(QUARK_ROUTE_KEY).filter(|v| v == "proxy" || v == "edge")
+    }
+
+    pub fn save_alist_route(&self, route: &str) {
+        self.active_cdn.set(Some(route.to_string()));
+        set_str(QUARK_ROUTE_KEY, route);
+    }
+
     pub fn clear_idle_timer(&self) {
         self.idle_timer.update_value(|opt| {
             if let Some(h) = opt.take() {
@@ -272,6 +293,7 @@ impl RoomCtx {
                 ctx.idle_timer.set_value(None);
                 if ctx.playing.get_untracked()
                     && !ctx.is_scrubbing.get_untracked()
+                    && !ctx.rate_menu_open.get_untracked()
                     && ctx.current_media.get_untracked().is_some()
                 {
                     ctx.controls_idle.set(true);
@@ -303,6 +325,7 @@ impl RoomCtx {
     pub fn set_controls_locked(&self, locked: bool, lang: Lang) {
         self.controls_locked.set(locked);
         if locked {
+            self.rate_menu_open.set(false);
             self.clear_idle_timer();
             self.controls_idle.set(true);
             self.flash_lock_hint();

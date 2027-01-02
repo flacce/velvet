@@ -30,3 +30,35 @@ pub use ffmpeg::{
 pub use local::LocalProvider;
 pub use registry::ProviderRegistry;
 pub use sniff::{engine_hint_for, enrich_with_ffprobe, sniff_bytes, sniff_file, sniff_url};
+
+/// Extracts forwarding HTTP headers (`User-Agent`, `Referer`, `Cookie`, and `header_*`)
+/// from a [`velvet_common::ProviderConfig`]'s options map.
+pub(crate) fn collect_forward_headers(
+    config: &velvet_common::ProviderConfig,
+) -> std::collections::BTreeMap<String, String> {
+    let mut headers = std::collections::BTreeMap::new();
+    for (k, v) in &config.options {
+        if v.trim().is_empty() {
+            continue;
+        }
+        match k.as_str() {
+            "user_agent" | "User-Agent" => {
+                headers.insert("User-Agent".to_string(), v.clone());
+            }
+            "referer" | "Referer" => {
+                headers.insert("Referer".to_string(), v.clone());
+            }
+            "cookie" | "Cookie" => {
+                headers.insert("Cookie".to_string(), v.clone());
+            }
+            other if other.starts_with("header_") => {
+                let name = &other["header_".len()..];
+                if !name.is_empty() {
+                    headers.insert(name.to_string(), v.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    headers
+}

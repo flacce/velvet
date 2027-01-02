@@ -15,14 +15,14 @@
 <link rel="stylesheet" href="/css/cinema.css">
 
 <script type="module">
-import init, * as bindings from '/velvet-frontend-615788c3e08e6338.js';
+import init, * as bindings from '/velvet-frontend-80e62bd30fbb98e0.js';
 
 window.wasmBindings = bindings;
 
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: '/velvet-frontend-504f38fa158b893a_bg.wasm' });
+    wasm = await init({ module_or_path: '/velvet-frontend-e0862abee8ff0255_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -35,9 +35,6 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 
 
 
-
-
-<script src="/media_bridge.js" type="module"></script>
-<link rel="modulepreload" href="/velvet-frontend-615788c3e08e6338.js" crossorigin="anonymous" integrity="sha384-J058x4KXog7snVmk134wuZullzbEeSbtdARkQX0QlB0fEzY0c8kxrdTL+S7eq7+2"><link rel="preload" href="/velvet-frontend-504f38fa158b893a_bg.wasm" crossorigin="anonymous" integrity="sha384-HiVJ//LXmDzltnaA4Cu+86SQ1ClyAhZCBITsF9smSDEPKuthIcNXy+QWVvU39wr9" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="/velvet-frontend-80e62bd30fbb98e0.js" crossorigin="anonymous" integrity="sha384-KIKqxFTLGKKfd3ExUpYeeqZErNVaHEu8Rbfg06E4QxoSStB3htZYY6RLJGFfe7TS"><link rel="preload" href="/velvet-frontend-e0862abee8ff0255_bg.wasm" crossorigin="anonymous" integrity="sha384-ITmTpJNSsz5f9R7VnTvJi4pC4tSBPv7Y9LsoJV9pW9sln/CxrXmY9nkXGGqGQ04Y" as="fetch" type="application/wasm"></head>
 <body><div id="boot-loader" aria-hidden="true"></div></body>
 </html>

@@ -10,8 +10,9 @@ pub mod ws;
 pub use proxy::{
     ByteRange, RangeNotSatisfiable, STREAM_CHUNK_SIZE, guess_content_type,
     is_client_disconnect_error, parse_range_header, proxy_http_stream,
-    proxy_http_stream_with_fallback, serve_local_file_range,
-    serve_local_file_range_with_type, stream_async_reader,
+    proxy_http_stream_with_fallback, proxy_http_stream_with_fallback_and_type,
+    proxy_http_stream_with_type, serve_local_file_range, serve_local_file_range_with_type,
+    stream_async_reader,
 };
 pub use room::{
     DEFAULT_BROADCAST_CAPACITY, JoinOutcome, RoomChannel, RoomHub, RoomState, now_unix_ms,

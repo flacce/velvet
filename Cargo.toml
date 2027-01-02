@@ -24,17 +24,17 @@ velvet-realtime = { path = "crates/velvet-realtime" }
 velvet-webui = { path = "crates/velvet-webui" }
 
 # Async runtime & networking
-tokio = { version = "1.54.2", features = ["full"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "fs", "time", "sync", "signal", "process"] }
 tokio-util = { version = "0.7.20", features = ["io", "codec", "rt"] }
 tokio-stream = { version = "0.1.19", features = ["sync", "time", "io-util"] }
 futures-util = "0.3.34"
 bytes = "1.12.2"
 
 # HTTP server & client
-axum = { version = "0.8.9", features = ["ws", "http2", "macros", "multipart"] }
+axum = { version = "0.8.9", features = ["ws", "http2", "macros"] }
 axum-core = "0.5.6"
 tower = { version = "0.5.3", features = ["util", "timeout", "limit", "buffer"] }
-tower-http = { version = "0.6.11", features = ["cors", "trace", "compression-br", "compression-gzip", "fs", "set-header", "limit"] }
+tower-http = { version = "0.6.11", features = ["cors", "trace"] }
 http = "1.6.0"
 http-body = "1.1.0"
 http-body-util = "0.1.5"
@@ -50,7 +50,6 @@ argon2 = "0.6.0"
 jsonwebtoken = "12.0.0"
 sha2 = "0.11.3"
 md-5 = "0.11.0"
-brotli = "9.1.5"
 flate2 = "1.1.11"
 base64 = "0.22.1"
 hex = "0.4.3"
@@ -74,7 +73,8 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt", "json"] }
 
 [profile.release]
-opt-level = 3
+opt-level = "s"
 lto = true
 codegen-units = 1
+panic = "abort"
 strip = true

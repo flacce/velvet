@@ -18,6 +18,8 @@ const DESKTOP_AHEAD_BUFFER_SECS: f64 = 28.0;
 const MOBILE_AHEAD_BUFFER_SECS: f64 = 20.0;
 const BACK_BUFFER_SECS: f64 = 30.0;
 const EVICT_HYSTERESIS_SECS: f64 = 5.0;
+const VIDEO_BATCH_MAX_BYTES: u64 = 2 * 1024 * 1024;
+const AUDIO_BATCH_MAX_BYTES: u64 = 512 * 1024;
 const POLL_INTERVAL_MS: i32 = 350;
 const RETRY_DELAY_MS: i32 = 300;
 const MAX_FETCH_ATTEMPTS: u8 = 2;
@@ -85,6 +87,7 @@ struct MseSession {
     source_close_cb: RefCell<Option<Closure<dyn FnMut()>>>,
     next_waiter_id: Cell<u64>,
     cancel_waiters: RefCell<Vec<(u64, js_sys::Function)>>,
+    pump_waiters: RefCell<Vec<(u64, js_sys::Function)>>,
     video_ended: Cell<bool>,
     audio_ended: Cell<bool>,
     initialized: Cell<bool>,
@@ -138,12 +141,31 @@ impl MseSession {
         }
     }
 
+    fn register_pump_waiter(&self, resolve: js_sys::Function) -> u64 {
+        let id = self.next_waiter_id.get().wrapping_add(1);
+        self.next_waiter_id.set(id);
+        self.pump_waiters.borrow_mut().push((id, resolve));
+        id
+    }
+
+    fn remove_pump_waiter(&self, id: u64) {
+        self.pump_waiters.borrow_mut().retain(|(wid, _)| *wid != id);
+    }
+
+    fn wake_pump_waiters(&self) {
+        let waiters = std::mem::take(&mut *self.pump_waiters.borrow_mut());
+        for (_, resolve) in waiters {
+            let _ = resolve.call0(&JsValue::UNDEFINED);
+        }
+    }
+
     fn teardown(&self) {
         if !self.alive.replace(false) {
             return;
         }
         self.abort_in_flight();
         self.wake_cancel_waiters();
+        self.wake_pump_waiters();
 
         if let Some(cb) = self.seeking_cb.borrow_mut().take() {
             let _ = self
@@ -302,6 +324,7 @@ pub fn attach(
         source_close_cb: RefCell::new(None),
         next_waiter_id: Cell::new(0),
         cancel_waiters: RefCell::new(Vec::new()),
+        pump_waiters: RefCell::new(Vec::new()),
         video_ended: Cell::new(false),
         audio_ended: Cell::new(false),
         initialized: Cell::new(false),
@@ -331,6 +354,7 @@ pub fn attach(
         if let Some(at) = seek_session.audio_track.borrow().as_ref() {
             seek_session.reset_track_for_seek(at, target);
         }
+        seek_session.wake_pump_waiters();
     });
     let _ = video.add_event_listener_with_callback("seeking", seeking_cb.as_ref().unchecked_ref());
     *session.seeking_cb.borrow_mut() = Some(seeking_cb);
@@ -342,6 +366,7 @@ pub fn attach(
         let start_cb = Closure::<dyn FnMut()>::new(move || {
             if start_session.is_alive() {
                 start_session.streaming_allowed.set(true);
+                start_session.wake_pump_waiters();
             }
         });
         let _ = ms_target.add_event_listener_with_callback(
@@ -447,7 +472,7 @@ async fn init_pipeline(
         )
     });
 
-    let v_init = resolve_or_retry(
+    let v_init = resolve_or_retry_ab(
         &session,
         v_init_p,
         &video_prep.url,
@@ -455,7 +480,7 @@ async fn init_pipeline(
         video_prep.init_range.1,
     )
     .await?;
-    let v_idx_bytes = resolve_or_retry(
+    let v_idx_bytes = resolve_or_retry_bytes(
         &session,
         v_idx_p,
         &video_prep.url,
@@ -470,7 +495,7 @@ async fn init_pipeline(
 
     let a_loaded = match (audio_prep, a_sb, a_fetches) {
         (Some(a_prep), Some(sb), Some((a_init_p, a_idx_p))) => {
-            let a_init = resolve_or_retry(
+            let a_init = resolve_or_retry_ab(
                 &session,
                 a_init_p,
                 &a_prep.url,
@@ -478,7 +503,7 @@ async fn init_pipeline(
                 a_prep.init_range.1,
             )
             .await?;
-            let a_idx_bytes = resolve_or_retry(
+            let a_idx_bytes = resolve_or_retry_bytes(
                 &session,
                 a_idx_p,
                 &a_prep.url,
@@ -610,19 +635,22 @@ async fn run_track_pump(session: Rc<MseSession>, track: Rc<TrackRuntime>, ahead_
                 session.set_track_ended(track.is_audio, true);
                 session.maybe_end_of_stream();
             }
-            let _ = sleep_ms(POLL_INTERVAL_MS).await;
+            sleep_or_wake(&session, POLL_INTERVAL_MS).await;
             continue;
         }
 
         if !session.streaming_allowed.get() {
-            let _ = sleep_ms(POLL_INTERVAL_MS).await;
+            sleep_or_wake(&session, POLL_INTERVAL_MS).await;
             continue;
         }
 
-        if let Some(buf_end) = buffered_end_covering(&track.sb, buffer_anchor)
+        maybe_jump_small_gap(&session.video, &track.sb, cur);
+
+        let anchor_buf_end = buffered_end_covering(&track.sb, buffer_anchor);
+        if let Some(buf_end) = anchor_buf_end
             && buf_end - buffer_anchor >= ahead_target
         {
-            let _ = sleep_ms(POLL_INTERVAL_MS).await;
+            sleep_or_wake(&session, POLL_INTERVAL_MS).await;
             continue;
         }
 
@@ -630,15 +658,29 @@ async fn run_track_pump(session: Rc<MseSession>, track: Rc<TrackRuntime>, ahead_
         let seg = &track.segments[idx];
         let seg_mid = seg.start_secs + seg.duration_secs * 0.5;
         if buffered_end_covering(&track.sb, seg_mid).is_some()
-            && buffered_end_covering(&track.sb, buffer_anchor).is_some()
+            && anchor_buf_end.is_some()
             && seg.start_secs >= buffer_anchor
         {
             track.next_seg_idx.set(idx + 1);
             continue;
         }
 
+        let (batch_end_idx, batch_start_byte, batch_end_byte) = plan_segment_batch(
+            &track.segments,
+            idx,
+            anchor_buf_end.is_some(),
+            track.is_audio,
+        );
         let fetch_epoch = session.seek_epoch.get();
-        let bytes = match fetch_segment_with_retry(&session, &track, seg, fetch_epoch).await {
+        let ab = match fetch_segment_with_retry(
+            &session,
+            &track,
+            batch_start_byte,
+            batch_end_byte,
+            fetch_epoch,
+        )
+        .await
+        {
             Ok(Some(data)) => data,
             Ok(None) => continue, // Aborted due to seek or detach.
             Err(err) => {
@@ -651,7 +693,7 @@ async fn run_track_pump(session: Rc<MseSession>, track: Rc<TrackRuntime>, ahead_
                     break;
                 }
                 let backoff = (RETRY_DELAY_MS << consecutive_errors.min(3)).min(4_000);
-                let _ = sleep_ms(backoff).await;
+                sleep_or_wake(&session, backoff).await;
                 continue;
             }
         };
@@ -663,11 +705,11 @@ async fn run_track_pump(session: Rc<MseSession>, track: Rc<TrackRuntime>, ahead_
             continue;
         }
 
-        match append_with_quota_recovery(&session, &track.sb, &bytes).await {
+        match append_with_quota_recovery(&session, &track.sb, &ab).await {
             Ok(()) => {
                 consecutive_errors = 0;
                 if session.seek_epoch.get() == fetch_epoch {
-                    track.next_seg_idx.set(idx + 1);
+                    track.next_seg_idx.set(batch_end_idx);
                 }
             }
             Err(err) => {
@@ -683,8 +725,54 @@ async fn run_track_pump(session: Rc<MseSession>, track: Rc<TrackRuntime>, ahead_
                     break;
                 }
                 let backoff = (RETRY_DELAY_MS << consecutive_errors.min(3)).min(4_000);
-                let _ = sleep_ms(backoff).await;
+                sleep_or_wake(&session, backoff).await;
             }
+        }
+    }
+}
+
+fn plan_segment_batch(
+    segments: &[SegmentEntry],
+    start_idx: usize,
+    has_initial_buf: bool,
+    is_audio: bool,
+) -> (usize, u64, u64) {
+    let seg = &segments[start_idx];
+    let mut end_idx = start_idx + 1;
+    let start_byte = seg.start_byte;
+    let mut end_byte = seg.end_byte;
+    if has_initial_buf && end_idx < segments.len() {
+        let max_bytes = if is_audio {
+            AUDIO_BATCH_MAX_BYTES
+        } else {
+            VIDEO_BATCH_MAX_BYTES
+        };
+        let next = &segments[end_idx];
+        if next.start_byte == end_byte + 1
+            && next.end_byte.saturating_sub(start_byte).saturating_add(1) <= max_bytes
+        {
+            end_byte = next.end_byte;
+            end_idx += 1;
+        }
+    }
+    (end_idx, start_byte, end_byte)
+}
+
+fn maybe_jump_small_gap(video: &HtmlVideoElement, sb: &JsValue, cur: f64) {
+    if video.paused() || video.ready_state() > 2 {
+        return;
+    }
+    let Some(ranges) = sb_buffered_ranges(sb) else {
+        return;
+    };
+    let len = ranges.length();
+    for i in 0..len {
+        let (Ok(start), Ok(end)) = (ranges.start(i), ranges.end(i)) else {
+            continue;
+        };
+        if start > cur + 0.02 && start <= cur + 0.5 && end > start + 0.05 {
+            video.set_current_time(start + 0.01);
+            return;
         }
     }
 }
@@ -692,9 +780,10 @@ async fn run_track_pump(session: Rc<MseSession>, track: Rc<TrackRuntime>, ahead_
 async fn fetch_segment_with_retry(
     session: &MseSession,
     track: &TrackRuntime,
-    seg: &SegmentEntry,
+    start_byte: u64,
+    end_byte: u64,
     fetch_epoch: u64,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<JsValue>, String> {
     let mut last_err = String::new();
     for attempt in 0..MAX_FETCH_ATTEMPTS {
         if !session.is_alive() || session.seek_epoch.get() != fetch_epoch {
@@ -704,9 +793,9 @@ async fn fetch_segment_with_retry(
         let signal = ctrl.as_ref().and_then(abort_controller_signal);
         *track.in_flight_abort.borrow_mut() = ctrl;
 
-        let res = fetch_range_once(
-            start_range_fetch(&track.url, seg.start_byte, seg.end_byte, signal.as_ref()),
-            seg.start_byte,
+        let res = fetch_range_ab(
+            start_range_fetch(&track.url, start_byte, end_byte, signal.as_ref()),
+            start_byte,
         )
         .await;
 
@@ -716,11 +805,11 @@ async fn fetch_segment_with_retry(
         }
 
         match res {
-            Ok(bytes) => return Ok(Some(bytes)),
+            Ok(ab) => return Ok(Some(ab)),
             Err(err) => {
                 last_err = err;
                 if attempt + 1 < MAX_FETCH_ATTEMPTS {
-                    let _ = sleep_ms(RETRY_DELAY_MS).await;
+                    sleep_or_wake(session, RETRY_DELAY_MS).await;
                 }
             }
         }
@@ -728,15 +817,15 @@ async fn fetch_segment_with_retry(
     Err(last_err)
 }
 
-async fn resolve_or_retry(
+async fn resolve_or_retry_ab(
     session: &MseSession,
     first_promise: Result<js_sys::Promise, String>,
     url: &str,
     start: u64,
     end: u64,
-) -> Result<Vec<u8>, String> {
-    match fetch_range_once(first_promise, start).await {
-        Ok(bytes) => Ok(bytes),
+) -> Result<JsValue, String> {
+    match fetch_range_ab(first_promise, start).await {
+        Ok(ab) => Ok(ab),
         Err(first_err) => {
             if !session.is_alive() {
                 return Err(first_err);
@@ -745,15 +834,26 @@ async fn resolve_or_retry(
             if !session.is_alive() {
                 return Err(first_err);
             }
-            fetch_range_once(start_range_fetch(url, start, end, None), start).await
+            fetch_range_ab(start_range_fetch(url, start, end, None), start).await
         }
     }
 }
 
-async fn fetch_range_once(
+async fn resolve_or_retry_bytes(
+    session: &MseSession,
+    first_promise: Result<js_sys::Promise, String>,
+    url: &str,
+    start: u64,
+    end: u64,
+) -> Result<Vec<u8>, String> {
+    let ab = resolve_or_retry_ab(session, first_promise, url, start, end).await?;
+    Ok(js_sys::Uint8Array::new(&ab).to_vec())
+}
+
+async fn fetch_range_ab(
     promise_res: Result<js_sys::Promise, String>,
     range_start: u64,
-) -> Result<Vec<u8>, String> {
+) -> Result<JsValue, String> {
     let promise = promise_res?;
     let resp = JsFuture::from(promise)
         .await
@@ -769,10 +869,9 @@ async fn fetch_range_once(
         return Err("upstream ignored Range header (HTTP 200)".to_string());
     }
     let ab_promise = call_method0_promise(&resp, "arrayBuffer")?;
-    let ab = JsFuture::from(ab_promise)
+    JsFuture::from(ab_promise)
         .await
-        .map_err(|e| js_err_msg(&e))?;
-    Ok(js_sys::Uint8Array::new(&ab).to_vec())
+        .map_err(|e| js_err_msg(&e))
 }
 
 async fn evict_back_buffer(session: &MseSession, sb: &JsValue, cur_time: f64) -> Result<(), String> {
@@ -800,13 +899,13 @@ async fn evict_back_buffer(session: &MseSession, sb: &JsValue, cur_time: f64) ->
 async fn append_with_quota_recovery(
     session: &MseSession,
     sb: &JsValue,
-    bytes: &[u8],
+    data: &JsValue,
 ) -> Result<(), String> {
     wait_sb_idle(session, sb).await?;
     if !session.is_alive() {
         return Ok(());
     }
-    match append_buffer_once(session, sb, bytes).await {
+    match append_buffer_once(session, sb, data).await {
         Ok(()) => Ok(()),
         Err(err) if err.contains("QuotaExceeded") => {
             let cur = session.video.current_time();
@@ -838,20 +937,23 @@ async fn append_with_quota_recovery(
                 return Ok(());
             }
             wait_sb_idle(session, sb).await?;
-            append_buffer_once(session, sb, bytes).await
+            append_buffer_once(session, sb, data).await
         }
         Err(err) => Err(err),
     }
 }
 
-async fn append_buffer_once(session: &MseSession, sb: &JsValue, bytes: &[u8]) -> Result<(), String> {
+async fn append_buffer_once(
+    session: &MseSession,
+    sb: &JsValue,
+    data: &JsValue,
+) -> Result<(), String> {
     let append_fn = js_sys::Reflect::get(sb, &JsValue::from_str("appendBuffer"))
         .map_err(|_| "SourceBuffer.appendBuffer unavailable".to_string())?
         .dyn_into::<js_sys::Function>()
         .map_err(|_| "SourceBuffer.appendBuffer is not a function".to_string())?;
     let (future, guard) = sb_update_wait(session, sb)?;
-    let arr = js_sys::Uint8Array::from(bytes);
-    if let Err(e) = append_fn.call1(sb, &arr) {
+    if let Err(e) = append_fn.call1(sb, data) {
         session.remove_cancel_waiter(guard.waiter_id);
         guard.cleanup();
         return Err(js_err_msg(&e));
@@ -1245,6 +1347,23 @@ fn call_method0_promise(target: &JsValue, name: &str) -> Result<js_sys::Promise,
         .map_err(|e| js_err_msg(&e))?
         .dyn_into::<js_sys::Promise>()
         .map_err(|_| format!("{name} did not return a Promise"))
+}
+
+async fn sleep_or_wake(session: &MseSession, ms: i32) {
+    let waiter_id_slot = Cell::new(0u64);
+    let promise = js_sys::Promise::new(&mut |resolve, _reject| {
+        waiter_id_slot.set(session.register_pump_waiter(resolve.clone()));
+        if let Some(win) = web_sys::window()
+            && let Ok(val) = js_sys::Reflect::get(&win, &JsValue::from_str("setTimeout"))
+            && let Some(func) = val.dyn_ref::<js_sys::Function>()
+        {
+            let _ = func.call2(&win, &resolve, &JsValue::from_f64(f64::from(ms)));
+        } else {
+            let _ = resolve.call0(&JsValue::UNDEFINED);
+        }
+    });
+    let _ = JsFuture::from(promise).await;
+    session.remove_pump_waiter(waiter_id_slot.get());
 }
 
 fn sleep_ms(ms: i32) -> JsFuture {

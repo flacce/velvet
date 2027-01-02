@@ -66,6 +66,7 @@ pub fn RoomView(
         last_revision: RwSignal::new(0),
         drift_secs: RwSignal::new(None),
         force_sync_next: RwSignal::new(false),
+        initial_sync_pending: RwSignal::new(false),
         ws_handle: StoredValue::new_local(None),
         sse_handle: StoredValue::new_local(None),
         use_sse: RwSignal::new(false),
@@ -81,6 +82,9 @@ pub fn RoomView(
         attach_gen: RwSignal::new(0),
         autoplay_blocked: RwSignal::new(false),
         playing: RwSignal::new(false),
+        buffering: RwSignal::new(false),
+        rate_menu_open: RwSignal::new(false),
+        last_auto_seek_ms: StoredValue::new_local(0),
         current_time: RwSignal::new(0.0),
         duration: RwSignal::new(0.0),
         buffered_end: RwSignal::new(0.0),
@@ -103,6 +107,8 @@ pub fn RoomView(
         hud_timer: StoredValue::new_local(None),
         qualities: RwSignal::new(Vec::new()),
         active_qn: RwSignal::new(None),
+        cdns: RwSignal::new(Vec::new()),
+        active_cdn: RwSignal::new(None),
         sponsor_segments: RwSignal::new(Vec::new()),
         skipped_uuids: StoredValue::new_local(Vec::new()),
         skip_sponsor: RwSignal::new(get_str(SKIP_SPONSOR_KEY).as_deref() != Some("0")),
@@ -467,6 +473,7 @@ pub fn RoomView(
     };
     let on_pause = move |_| {
         ctx.playing.set(false);
+        ctx.buffering.set(false);
         if !ctx.controls_locked.get_untracked() {
             ctx.clear_idle_timer();
             ctx.controls_idle.set(false);
@@ -504,6 +511,7 @@ pub fn RoomView(
     };
     let on_canplay = move |_| {
         ctx.media_ready.set(true);
+        ctx.buffering.set(false);
         sync_duration();
         if ctx.pending_seek.get_untracked().is_some() {
             reconcile_playback(ctx);
@@ -512,6 +520,7 @@ pub fn RoomView(
     };
     let on_ended = move |_| {
         ctx.playing.set(false);
+        ctx.buffering.set(false);
         let auto_next = ctx
             .room
             .get_untracked()
@@ -544,6 +553,11 @@ pub fn RoomView(
         ignore_click_until_ms.set_value(now + 450);
 
         if ctx.current_media.get_untracked().is_none() {
+            return;
+        }
+        if ctx.rate_menu_open.get_untracked() {
+            ctx.rate_menu_open.set(false);
+            ctx.wake_controls();
             return;
         }
         if ctx.controls_locked.get_untracked() {
@@ -599,6 +613,11 @@ pub fn RoomView(
         if ctx.current_media.get_untracked().is_none() {
             return;
         }
+        if ctx.rate_menu_open.get_untracked() {
+            ctx.rate_menu_open.set(false);
+            ctx.wake_controls();
+            return;
+        }
         if ctx.controls_locked.get_untracked() {
             ctx.flash_lock_hint();
             return;
@@ -613,6 +632,7 @@ pub fn RoomView(
         ctx.wake_controls();
     };
     let on_error = move |_| {
+        ctx.buffering.set(false);
         if let Some(v) = video_el() {
             let detail = v
                 .error()
@@ -634,17 +654,21 @@ pub fn RoomView(
                 ctx.current_time.set(v.current_time());
             }
             let d = v.duration();
-            if d.is_finite() && d > 0.0 {
+            if d.is_finite() && d > 0.0 && (ctx.duration.get_untracked() - d).abs() > 0.1 {
                 ctx.duration.set(d);
             }
             let buf = v.buffered();
             if buf.length() > 0
                 && let Ok(end) = buf.end(buf.length() - 1)
+                && (ctx.buffered_end.get_untracked() - end).abs() > 0.25
             {
                 ctx.buffered_end.set(end);
             }
             if v.video_width() > 0 && v.video_height() > 0 {
-                ctx.res_label.set(format!("{}×{}", v.video_width(), v.video_height()));
+                let next_res = format!("{}×{}", v.video_width(), v.video_height());
+                if ctx.res_label.with_untracked(|cur| cur != &next_res) {
+                    ctx.res_label.set(next_res);
+                }
             }
             // BSB SponsorBlock auto-skip
             if ctx.skip_sponsor.get_untracked() {
@@ -678,12 +702,12 @@ pub fn RoomView(
                     {icon("back", true)}
                     <span>{move || lang.get().pick("返回大厅", "Lobby")}</span>
                 </button>
-                <h3>{move || ctx.room.get().map(|r| r.name).unwrap_or_else(|| lang.get().pick("观影房间", "Room").to_string())}</h3>
+                <h3>{move || ctx.room.with(|r| r.as_ref().map(|r| r.name.clone())).unwrap_or_else(|| lang.get().pick("观影房间", "Room").to_string())}</h3>
                 <button class="btn ghost sm" type="button" on:click=copy_share>
                     {icon("link", true)}
                     <span>{move || lang.get().pick("邀请", "Share")}</span>
                 </button>
-                <Show when=move || ctx.current_media.get().is_some()>
+                <Show when=move || ctx.current_media.with(Option::is_some)>
                     <button id="r-stop-media-btn" class="btn ghost sm" type="button"
                             title=move || lang.get().pick("取消当前播放并置空房间", "Stop current playback and clear room")
                             on:click=move |_| {
@@ -733,6 +757,25 @@ pub fn RoomView(
                         } />
                     </select>
                 </Show>
+                <Show when=move || ctx.cdns.with(|c| c.len() > 1)>
+                    <select class="quality-select"
+                            aria-label=move || lang.get().pick("线路", "Route")
+                            prop:value=move || ctx.active_cdn.get().unwrap_or_default()
+                            on:change=move |ev| {
+                                let next = event_target_value(&ev);
+                                if next == "proxy" || next == "edge" {
+                                    ctx.save_alist_route(&next);
+                                } else {
+                                    ctx.active_cdn.set(Some(next));
+                                }
+                                let pos = video_el().map(|v| v.current_time());
+                                load_media(ctx, ctx.current_media.get_untracked(), pos);
+                            }>
+                        <For each=move || ctx.cdns.get() key=|c| c.id.clone() children=|c| view! {
+                            <option value=c.id.clone()>{c.label}</option>
+                        } />
+                    </select>
+                </Show>
                 <span class="badge">{move || match ctx.drift_secs.get() {
                     Some(d) => format!("Drift {d:+.2}s"),
                     None => "Drift --".to_string(),
@@ -759,11 +802,18 @@ pub fn RoomView(
                              ctx.wake_controls();
                          }
                      }>
-                    <video id="r-video" playsinline webkit-playsinline="" crossorigin="anonymous" style="cursor:pointer"
+                    <video id="r-video" playsinline webkit-playsinline="" preload="auto" crossorigin="anonymous" style="cursor:pointer"
                            on:pointerdown=on_video_pointerdown
                            on:pointerup=on_video_pointerup
                            on:click=on_video_click
                            on:play=on_play on:pause=on_pause on:timeupdate=on_timeupdate
+                           on:waiting=move |_| {
+                               if ctx.playing.get_untracked() {
+                                   ctx.buffering.set(true);
+                               }
+                           }
+                           on:playing=move |_| ctx.buffering.set(false)
+                           on:seeked=move |_| ctx.buffering.set(false)
                            on:loadedmetadata=on_loadedmetadata on:durationchange=on_durationchange
                            on:canplay=on_canplay on:ended=on_ended
                            on:error=on_error></video>
@@ -836,17 +886,21 @@ pub fn RoomView(
                             <span>{move || lang.get().pick("已锁定", "Locked")}</span>
                         </button>
                     </Show>
-                    <Show when=move || ctx.current_media.get().is_some() && !ctx.media_ready.get()>
+                    <Show when=move || ctx.current_media.with(Option::is_some) && (!ctx.media_ready.get() || ctx.buffering.get())>
                         <div class="stage-loading">
                             <span class="stage-spinner"></span>
-                            <span>{move || lang.get().pick("正在加载影片…", "Loading media…")}</span>
+                            <span>{move || if !ctx.media_ready.get() {
+                                lang.get().pick("正在加载影片…", "Loading media…")
+                            } else {
+                                lang.get().pick("正在缓冲…", "Buffering…")
+                            }}</span>
                         </div>
                     </Show>
                     <Show when=move || ctx.hud_text.get().is_some()>
                         <div class="stage-hud">{move || ctx.hud_text.get().unwrap_or_default()}</div>
                     </Show>
                     <div class="stage-pills">
-                        <Show when=move || ctx.autoplay_blocked.get() && ctx.current_media.get().is_some()>
+                        <Show when=move || ctx.autoplay_blocked.get() && ctx.current_media.with(Option::is_some)>
                             <div class="resume-pill">
                                 <button type="button" class="resume-jump" on:click=move |_| {
                                     ctx.autoplay_blocked.set(false);
@@ -870,8 +924,8 @@ pub fn RoomView(
                         {
                             let active_resume = move || {
                                 let (src, pos) = ctx.pending_resume.get()?;
-                                let cur = ctx.current_media.get()?;
-                                (cur.source == src && pos > 10.0).then_some(pos)
+                                let matches = ctx.current_media.with(|cur| cur.as_ref().is_some_and(|c| c.source == src));
+                                (matches && pos > 10.0).then_some(pos)
                             };
                             view! {
                                 <Show when=move || active_resume().is_some()>
@@ -906,7 +960,7 @@ pub fn RoomView(
                             }
                         }
                     </div>
-                    <Show when=move || ctx.current_media.get().is_none()>
+                    <Show when=move || ctx.current_media.with(Option::is_none)>
                         <div class="empty">
                             {icon("film", false)}
                             <div>{move || lang.get().pick("当前没有正在播放的影片", "No media playing")}</div>

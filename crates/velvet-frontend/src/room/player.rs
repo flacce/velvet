@@ -145,6 +145,14 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
             "0%".to_string()
         }
     };
+    let pct_tip = move || {
+        let d = ctx.duration.get();
+        if d > 0.0 {
+            format!("{:.2}%", (display_time() / d * 100.0).clamp(8.0, 92.0))
+        } else {
+            "8%".to_string()
+        }
+    };
     let pct_buf = move || {
         let d = ctx.duration.get();
         if d > 0.0 {
@@ -160,6 +168,33 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
                  ev.stop_propagation();
                  ctx.wake_controls();
              }>
+            <Show when=move || ctx.rate_menu_open.get() && !ctx.controls_idle.get() && !ctx.controls_locked.get()>
+                <div class="rate-popover" role="menu"
+                     on:pointerdown=move |ev| ev.stop_propagation()
+                     on:click=move |ev| ev.stop_propagation()>
+                    {PLAYBACK_RATES.iter().rev().copied().map(|r| {
+                        let is_active = move || (ctx.rate.get() - r).abs() < 0.01;
+                        view! {
+                            <button type="button" class="rate-opt" role="menuitemradio"
+                                    aria-checked=move || if is_active() { "true" } else { "false" }
+                                    class:active=is_active
+                                    on:click=move |_| {
+                                        ctx.rate.set(r);
+                                        if let Some(v) = video_el() {
+                                            v.set_playback_rate(r);
+                                        }
+                                        ctx.send_ws(&WsClientMsg::SetRate { playback_rate: r });
+                                        ctx.rate_menu_open.set(false);
+                                        ctx.show_hud(format!("{r}×"));
+                                        ctx.wake_controls();
+                                    }>
+                                <span>{format!("{r}×")}</span>
+                                <span class="rate-dot"></span>
+                            </button>
+                        }
+                    }).collect_view()}
+                </div>
+            </Show>
             <div class="scrub-wrap" id="r-scrub"
                  class:dragging=move || scrubbing.get()
                  on:pointerdown=on_scrub_down
@@ -167,7 +202,7 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
                  on:pointerup=finish_scrub
                  on:pointercancel=cancel_scrub>
                 <Show when=move || scrubbing.get()>
-                    <div class="scrub-tip" style:left=pct_play>
+                    <div class="scrub-tip" style:left=pct_tip>
                         {move || format_time(scrub_pos.get())}
                     </div>
                 </Show>
@@ -299,20 +334,34 @@ pub fn PlayerDock(ctx: RoomCtx) -> impl IntoView {
                             }>
                         {move || if ctx.dm_enabled.get() { icon("dm-on", false) } else { icon("dm-off", false) }}
                     </button>
-                    <select class="dock-select" prop:value=move || format!("{}", ctx.rate.get())
-                            on:change=move |ev| {
-                                if let Ok(r) = event_target_value(&ev).parse::<f64>() {
-                                    ctx.rate.set(r);
-                                    if let Some(v) = video_el() {
-                                        v.set_playback_rate(r);
-                                    }
-                                    ctx.send_ws(&WsClientMsg::SetRate { playback_rate: r });
-                                }
-                            }>
-                        {PLAYBACK_RATES.iter().map(|&r| view! {
-                            <option value=format!("{r}")>{format!("{r}×")}</option>
-                        }).collect_view()}
-                    </select>
+                    {
+                        let rate_active = move || (ctx.rate.get() - 1.0).abs() > 0.01 || ctx.rate_menu_open.get();
+                        let rate_expanded = move || if ctx.rate_menu_open.get() { "true" } else { "false" };
+                        let rate_label = move || {
+                            let r = ctx.rate.get();
+                            if (r - 1.0).abs() < 0.01 {
+                                lang.get().pick("倍速", "1×").to_string()
+                            } else {
+                                format!("{r}×")
+                            }
+                        };
+                        view! {
+                            <button class="dock-rate-btn" type="button"
+                                    class:active=rate_active
+                                    aria-haspopup="menu"
+                                    aria-expanded=rate_expanded
+                                    aria-label=move || lang.get().pick("播放倍速", "Playback speed")
+                                    title=move || lang.get().pick("播放倍速", "Playback speed")
+                                    on:pointerdown=move |ev| ev.stop_propagation()
+                                    on:click=move |ev| {
+                                        ev.stop_propagation();
+                                        ctx.rate_menu_open.update(|o| *o = !*o);
+                                        ctx.wake_controls();
+                                    }>
+                                {rate_label}
+                            </button>
+                        }
+                    }
                     <button class="dock-btn lock-btn" type="button"
                             title=move || lang.get().pick("锁定屏幕（防误触）", "Lock controls")
                             on:click=move |_| {
@@ -412,16 +461,24 @@ pub fn ComposerBar(ctx: RoomCtx) -> impl IntoView {
                         on:click=move |_| dm_more_open.update(|v| *v = !*v)>
                     {icon("sliders", true)}
                 </button>
-                <label class="switch dm-extra" title=move || lang.get().pick("空降助手自动跳过广告 (bsb.prts.cc)", "Auto-skip sponsor segments (BSB)")>
-                    <input type="checkbox" prop:checked=move || ctx.skip_sponsor.get()
-                           on:change=move |ev| {
-                               let on = event_target_checked(&ev);
-                               ctx.skip_sponsor.set(on);
-                               set_str(SKIP_SPONSOR_KEY, if on { "1" } else { "0" });
-                           } />
-                    <span class="track"></span>
-                    <span>{move || lang.get().pick("跳广告", "Skip")}</span>
-                </label>
+                <Show when=move || {
+                    ctx.playback_state.with(|st| {
+                        st.media
+                            .as_ref()
+                            .is_some_and(|m| m.provider_kind == velvet_common::models::ProviderKind::Bilibili)
+                    })
+                }>
+                    <label class="switch dm-extra" title=move || lang.get().pick("空降助手自动跳过广告 (BSB)", "Auto-skip sponsor segments (BSB)")>
+                        <input type="checkbox" prop:checked=move || ctx.skip_sponsor.get()
+                               on:change=move |ev| {
+                                   let on = event_target_checked(&ev);
+                                   ctx.skip_sponsor.set(on);
+                                   set_str(SKIP_SPONSOR_KEY, if on { "1" } else { "0" });
+                               } />
+                        <span class="track"></span>
+                        <span>{move || lang.get().pick("跳广告", "Skip")}</span>
+                    </label>
+                </Show>
                 <button class="btn sm outline dm-extra" type="button" on:click=move |_| ctx.audio_open.update(|v| *v = !*v)>
                     {icon("sliders", true)}
                     <span>{move || lang.get().pick("音效", "Audio")}</span>

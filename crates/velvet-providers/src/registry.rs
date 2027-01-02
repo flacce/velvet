@@ -28,9 +28,20 @@ impl Default for ProviderRegistry {
 
 impl ProviderRegistry {
     pub fn new() -> Self {
+        let shared_client = reqwest::Client::builder()
+            .user_agent(velvet_common::DEFAULT_BROWSER_USER_AGENT)
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .unwrap_or_default();
+        Self::with_shared_client(shared_client)
+    }
+
+    /// Creates a [`ProviderRegistry`] reusing a shared HTTP client pool for AList and Direct providers.
+    pub fn with_shared_client(client: reqwest::Client) -> Self {
         Self {
-            alist: AlistProvider::new(),
-            direct: DirectProvider::new(),
+            alist: AlistProvider::with_client(client.clone()),
+            direct: DirectProvider::with_client(client),
             local: LocalProvider::new(),
             bilibili: BilibiliProvider::new(),
         }
@@ -83,6 +94,11 @@ impl ProviderRegistry {
         self.alist.invalidate_token(provider_id).await;
     }
 
+    /// Invalidates the cached AList direct link for a provider/target pair.
+    pub async fn alist_invalidate_link(&self, provider_id: Uuid, target: &str) {
+        self.alist.invalidate_link(provider_id, target).await;
+    }
+
     /// Generates a Bilibili web login QR code.
     pub async fn bilibili_generate_qrcode(&self) -> AppResult<BiliQrCode> {
         self.bilibili.generate_qrcode().await
@@ -130,7 +146,7 @@ impl ProviderRegistry {
             .await
     }
 
-    /// Fetches Bilibili SponsorBlock skip segments (`https://bsb.prts.cc`).
+    /// Fetches Bilibili SponsorBlock skip segments (`https://bsb-mesh01.mumudada.xyz`).
     pub async fn bilibili_fetch_sponsor_segments(&self, target: &str) -> Vec<BiliSponsorSegment> {
         self.bilibili.fetch_sponsor_segments(target).await
     }

@@ -10,14 +10,13 @@ use moka::future::Cache;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use velvet_common::{
-    AppError, AppResult, MediaKind, MediaProvider, ProviderConfig, ProviderEntry, ProviderKind,
-    ResolvedMedia,
+    AppError, AppResult, ContainerFormat, DEFAULT_BROWSER_USER_AGENT, MediaKind, MediaProvider,
+    ProviderConfig, ProviderEntry, ProviderKind, ResolvedMedia,
 };
 use uuid::Uuid;
 
 use crate::sniff::{engine_hint_for, sniff_url};
 
-const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) velvet/0.1";
 const ALIST_PASSWORD_SALT: &str = "-https://github.com/alist-org/alist";
 
 /// Result of authenticating against an AList / OpenList v3 instance.
@@ -89,6 +88,48 @@ struct AlistGetReq<'a> {
     password: &'a str,
 }
 
+fn deserialize_alist_headers<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::<serde_json::Value>::deserialize(deserializer)?;
+    let Some(serde_json::Value::Object(map)) = opt else {
+        // OpenList `/api/fs/get` returns `"header": ""` (a Markdown page header string)
+        // when no HTTP header map is present; ignore non-object values safely.
+        return Ok(BTreeMap::new());
+    };
+    let mut out = BTreeMap::new();
+    for (k, v) in map {
+        let key = k.trim().to_string();
+        if key.is_empty() {
+            continue;
+        }
+        let val = match v {
+            serde_json::Value::String(s) => s,
+            serde_json::Value::Array(items) => {
+                let parts: Vec<String> = items
+                    .into_iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                let sep = if key.eq_ignore_ascii_case("cookie") {
+                    "; "
+                } else {
+                    ", "
+                };
+                parts.join(sep)
+            }
+            _ => continue,
+        };
+        if !val.trim().is_empty() {
+            out.insert(key, val);
+        }
+    }
+    Ok(out)
+}
+
 #[derive(Debug, Default, Deserialize)]
 struct AlistFsItem {
     name: String,
@@ -102,6 +143,8 @@ struct AlistFsItem {
     thumb: Option<String>,
     #[serde(default)]
     raw_url: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_alist_headers")]
+    header: BTreeMap<String, String>,
 }
 
 /// AList / OpenList v3 provider implementation.
@@ -121,14 +164,18 @@ impl Default for AlistProvider {
 impl AlistProvider {
     pub fn new() -> Self {
         let client = reqwest::Client::builder()
-            .user_agent(DEFAULT_USER_AGENT)
+            .user_agent(DEFAULT_BROWSER_USER_AGENT)
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
             .build()
             .unwrap_or_default();
+        Self::with_client(client)
+    }
 
+    /// Creates an [`AlistProvider`] that reuses a shared HTTP connection pool.
+    pub fn with_client(client: reqwest::Client) -> Self {
         let no_redirect_client = reqwest::Client::builder()
-            .user_agent(DEFAULT_USER_AGENT)
+            .user_agent(DEFAULT_BROWSER_USER_AGENT)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(15))
@@ -156,6 +203,12 @@ impl AlistProvider {
     /// Invalidates the cached auth token for the given provider instance.
     pub async fn invalidate_token(&self, provider_id: Uuid) {
         self.token_cache.invalidate(&provider_id).await;
+    }
+
+    /// Invalidates the cached resolved direct link for a provider/target pair.
+    pub async fn invalidate_link(&self, provider_id: Uuid, target: &str) {
+        let cache_key = format!("{provider_id}:{target}");
+        self.link_cache.invalidate(&cache_key).await;
     }
 
     fn has_credentials(config: &ProviderConfig) -> bool {
@@ -357,63 +410,77 @@ impl AlistProvider {
         Ok(Some(token))
     }
 
-    async fn follow_single_302(
+    async fn follow_redirects(
         &self,
         url: &str,
         headers: &BTreeMap<String, String>,
     ) -> AppResult<String> {
-        let mut req = self.no_redirect_client.head(url);
-        for (k, v) in headers {
-            req = req.header(k.as_str(), v.as_str());
-        }
-        match req.send().await {
-            Ok(resp) if resp.status().is_redirection() => {
-                if let Some(loc) = resp
-                    .headers()
-                    .get(reqwest::header::LOCATION)
-                    .and_then(|v| v.to_str().ok())
-                {
-                    let resolved = if loc.starts_with("http://") || loc.starts_with("https://") {
-                        loc.to_string()
-                    } else if let Ok(base) = url::Url::parse(url) {
-                        base.join(loc).map(|u| u.to_string()).unwrap_or_else(|_| loc.to_string())
-                    } else {
-                        loc.to_string()
-                    };
-                    return Ok(resolved);
-                }
+        let mut current = url.to_string();
+        for _ in 0..5 {
+            let mut head_req = self.no_redirect_client.head(&current);
+            for (k, v) in headers {
+                head_req = head_req.header(k.as_str(), v.as_str());
             }
-            Ok(_) | Err(_) => {}
+
+            let resp = match head_req.send().await {
+                Ok(r) if r.status().is_redirection() || r.status().is_success() => Some(r),
+                Ok(_) | Err(_) => {
+                    // Signed OSS/Quark links often reject HEAD (403/405/501); fall back to GET bytes=0-0.
+                    let mut get_req = self
+                        .no_redirect_client
+                        .get(&current)
+                        .header(reqwest::header::RANGE, "bytes=0-0");
+                    for (k, v) in headers {
+                        get_req = get_req.header(k.as_str(), v.as_str());
+                    }
+                    get_req.send().await.ok()
+                }
+            };
+
+            let Some(resp) = resp else {
+                break;
+            };
+            if !resp.status().is_redirection() {
+                break;
+            }
+            let Some(loc) = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+            else {
+                break;
+            };
+
+            let next = if loc.starts_with("http://") || loc.starts_with("https://") {
+                loc.to_string()
+            } else if let Ok(base) = url::Url::parse(&current) {
+                base.join(loc)
+                    .map(|u| u.to_string())
+                    .unwrap_or_else(|_| loc.to_string())
+            } else {
+                loc.to_string()
+            };
+            if next == current {
+                break;
+            }
+            current = next;
         }
-        Ok(url.to_string())
+        Ok(current)
+    }
+
+    fn merge_headers(
+        mut upstream: BTreeMap<String, String>,
+        overrides: BTreeMap<String, String>,
+    ) -> BTreeMap<String, String> {
+        for (k, v) in overrides {
+            upstream.retain(|ek, _| !ek.eq_ignore_ascii_case(&k));
+            upstream.insert(k, v);
+        }
+        upstream
     }
 
     fn collect_forward_headers(config: &ProviderConfig) -> BTreeMap<String, String> {
-        let mut headers = BTreeMap::new();
-        for (k, v) in &config.options {
-            if v.trim().is_empty() {
-                continue;
-            }
-            match k.as_str() {
-                "user_agent" | "User-Agent" => {
-                    headers.insert("User-Agent".to_string(), v.clone());
-                }
-                "referer" | "Referer" => {
-                    headers.insert("Referer".to_string(), v.clone());
-                }
-                "cookie" | "Cookie" => {
-                    headers.insert("Cookie".to_string(), v.clone());
-                }
-                other if other.starts_with("header_") => {
-                    let name = &other["header_".len()..];
-                    if !name.is_empty() {
-                        headers.insert(name.to_string(), v.clone());
-                    }
-                }
-                _ => {}
-            }
-        }
-        headers
+        crate::collect_forward_headers(config)
     }
 
     fn join_path(base_root: &str, rel: &str) -> String {
@@ -612,11 +679,13 @@ impl AlistProvider {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| AppError::Provider("alist fs/get returned empty raw_url".to_string()))?;
 
-        let final_url = self.follow_single_302(&raw_url, &headers).await?;
+        let headers = Self::merge_headers(item.header, headers);
+        let final_url = self.follow_redirects(&raw_url, &headers).await?;
 
         // Probe real container bytes instead of trusting `.mkv` extension from Alist.
         let sniff = match sniff_url(&self.client, &final_url, &headers).await {
-            Ok(s) => s,
+            Ok(s) if s.format != ContainerFormat::Unknown => s,
+            Ok(_) => crate::sniff::sniff_bytes(&[], Some(&item.name)),
             Err(err) => {
                 tracing::debug!(%err, url = %final_url, "alist sniff probe failed, falling back to extension");
                 crate::sniff::sniff_bytes(&[], Some(&item.name))
@@ -684,5 +753,46 @@ fn guess_media_kind(name: &str) -> MediaKind {
         "mp3" | "flac" | "wav" | "aac" | "m4a" | "ogg" | "opus" => MediaKind::Audio,
         "m3u8" | "mpd" => MediaKind::Stream,
         _ => MediaKind::Video,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deserialize_alist_headers_supports_strings_arrays_and_null() {
+        let item_str: AlistFsItem = serde_json::from_str(
+            r#"{"name":"a.mp4","header":{"User-Agent":"UA/1","Cookie":"a=1; b=2"}}"#,
+        )
+        .unwrap();
+        assert_eq!(item_str.header.get("User-Agent").map(String::as_str), Some("UA/1"));
+        assert_eq!(item_str.header.get("Cookie").map(String::as_str), Some("a=1; b=2"));
+
+        let item_arr: AlistFsItem = serde_json::from_str(
+            r#"{"name":"b.mp4","header":{"Cookie":["k1=v1","k2=v2"],"X-Test":["x","y"],"Empty":""}}"#,
+        )
+        .unwrap();
+        assert_eq!(item_arr.header.get("Cookie").map(String::as_str), Some("k1=v1; k2=v2"));
+        assert_eq!(item_arr.header.get("X-Test").map(String::as_str), Some("x, y"));
+        assert!(!item_arr.header.contains_key("Empty"));
+
+        let item_null: AlistFsItem = serde_json::from_str(r#"{"name":"c.mp4","header":null}"#).unwrap();
+        assert!(item_null.header.is_empty());
+
+        let item_empty_str: AlistFsItem =
+            serde_json::from_str(r#"{"name":"d.mp4","header":""}"#).unwrap();
+        assert!(item_empty_str.header.is_empty());
+
+        let item_md_header: AlistFsItem =
+            serde_json::from_str(r##"{"name":"e.mp4","header":"# Welcome"}"##).unwrap();
+        assert!(item_md_header.header.is_empty());
+
+        let merged = AlistProvider::merge_headers(
+            item_arr.header,
+            BTreeMap::from([("cookie".to_string(), "override=1".to_string())]),
+        );
+        assert_eq!(merged.get("cookie").map(String::as_str), Some("override=1"));
+        assert!(!merged.contains_key("Cookie"));
     }
 }

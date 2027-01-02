@@ -105,34 +105,51 @@ pub fn reconcile_playback(ctx: RoomCtx) {
         .get_untracked()
         .map(|r| r.settings.sync_drift_threshold_secs)
         .unwrap_or(1.5);
+    let hard_threshold = threshold.max(3.0);
+    let is_buffering = v.ready_state() < 3 || ctx.buffering.get_untracked();
+    let now = now_ms();
+    let since_last_seek = now - ctx.last_auto_seek_ms.get_value();
 
     let had_pending_seek = ctx.pending_seek.get_untracked().is_some();
     let force_sync = ctx.force_sync_next.get_untracked();
+    let initial_sync = ctx.initial_sync_pending.get_untracked();
+    let is_solo = ctx.members.with_untracked(|m| m.len() <= 1);
+    let currently_nudging = (v.playback_rate() - st.playback_rate).abs() > 0.01;
+    let nudge_threshold = if currently_nudging { 0.25 } else { 0.65 };
 
     with_suppress(ctx, || {
         if !force_sync
+            && !initial_sync
+            && !is_solo
             && st.playing
-            && drift.abs() > 0.5
-            && drift.abs() <= threshold
+            && drift.abs() > nudge_threshold
+            && drift.abs() <= hard_threshold
             && !had_pending_seek
+            && !is_buffering
         {
-            // Smooth rate nudging (±3%) to eliminate micro-drift without hard seek stutter
-            let nudge = if drift > 0.0 { 0.97 } else { 1.03 };
+            // Smooth rate nudging (±3% small drift, ±6% medium drift) to avoid hard seek stutter
+            let step = if drift.abs() <= 1.5 { 0.03 } else { 0.06 };
+            let nudge = if drift > 0.0 { 1.0 - step } else { 1.0 + step };
             let target_rate = (st.playback_rate * nudge).clamp(0.25, 4.0);
             if (v.playback_rate() - target_rate).abs() > 0.005 {
                 v.set_playback_rate(target_rate);
             }
-        } else if (v.playback_rate() - st.playback_rate).abs() > 0.01 {
+        } else if currently_nudging {
             v.set_playback_rate(st.playback_rate);
             ctx.rate.set(st.playback_rate);
         }
-        if (force_sync || had_pending_seek || drift.abs() > threshold)
-            && expected.is_finite()
-            && expected >= 0.0
-        {
+        let should_hard_seek = force_sync
+            || had_pending_seek
+            || (initial_sync && drift.abs() > 0.35)
+            || (!is_solo
+                && drift.abs() > hard_threshold
+                && since_last_seek >= 4000
+                && (!is_buffering || drift.abs() > 8.0));
+        if should_hard_seek && expected.is_finite() && expected >= 0.0 {
             v.set_current_time(expected);
             ctx.current_time.set(expected);
             ctx.pending_seek.set(None);
+            ctx.last_auto_seek_ms.set_value(now);
             if force_sync {
                 ctx.force_sync_next.set(false);
                 ctx.drift_secs.set(Some(0.0));
@@ -140,6 +157,9 @@ pub fn reconcile_playback(ctx: RoomCtx) {
             }
         } else if force_sync {
             ctx.force_sync_next.set(false);
+        }
+        if initial_sync && ctx.has_clock_offset.get_untracked() {
+            ctx.initial_sync_pending.set(false);
         }
         if st.playing && v.paused() {
             if !ctx.autoplay_blocked.get_untracked() {
@@ -181,6 +201,8 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
     let my_gen = ctx.attach_gen.get_untracked().wrapping_add(1);
     ctx.attach_gen.set(my_gen);
     ctx.media_ready.set(false);
+    ctx.buffering.set(false);
+    ctx.last_auto_seek_ms.set_value(0);
     ctx.autoplay_blocked.set(false);
     ctx.pending_seek.set(keep_pos.filter(|p| p.is_finite() && *p > 0.0));
 
@@ -188,6 +210,8 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
         ctx.current_media.set(None);
         ctx.qualities.set(Vec::new());
         ctx.active_qn.set(None);
+        ctx.cdns.set(Vec::new());
+        ctx.active_cdn.set(None);
         ctx.sponsor_segments.set(Vec::new());
         ctx.skipped_uuids.update_value(|v| v.clear());
         ctx.res_label.set(String::new());
@@ -212,12 +236,22 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
     let room_id = ctx.room_id.get_untracked();
 
     spawn_local(async move {
+        let cdn = if m.provider_kind == velvet_common::models::ProviderKind::Alist {
+            ctx.active_cdn
+                .get_untracked()
+                .filter(|c| c == "proxy" || c == "edge")
+                .or_else(|| ctx.preferred_alist_route())
+        } else {
+            ctx.active_cdn
+                .get_untracked()
+                .filter(|c| c != "proxy" && c != "edge")
+        };
         let req = velvet_common::dto::ResolveMediaRequest {
             provider_id: effective_pid,
             provider_kind: Some(m.provider_kind),
             target: m.source.clone(),
             quality: qn,
-            cdn: None,
+            cdn,
         };
         match api::resolve_media(&req).await {
             Ok(resp) => {
@@ -253,6 +287,8 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
                 let hint = engine_hint_str(r.engine_hint);
                 ctx.qualities.set(r.qualities);
                 ctx.active_qn.set(r.active_quality);
+                ctx.cdns.set(r.cdns);
+                ctx.active_cdn.set(r.active_cdn.clone());
 
                 let subs_json = serde_json::to_string(&r.subtitles).unwrap_or_else(|_| "[]".to_string());
                 let mut used_rust_mse = false;
@@ -275,7 +311,12 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
                             ctx.toast.run((msg, true));
                         }
                     });
-                    match mse::attach(&v, dash_tracks, &r.subtitles, keep_pos, on_fallback, on_error) {
+                    let mse_init_pos = keep_pos.or_else(|| {
+                        let st = ctx.playback_state.get_untracked();
+                        let pos = st.projected_position(now_ms() + ctx.clock_offset_ms.get_untracked());
+                        (pos.is_finite() && pos > 0.0).then_some(pos)
+                    });
+                    match mse::attach(&v, dash_tracks, &r.subtitles, mse_init_pos, on_fallback, on_error) {
                         Ok(()) => {
                             ctx.engine_hint.set("rust_mse".to_string());
                             used_rust_mse = true;
@@ -328,7 +369,7 @@ pub fn load_media(ctx: RoomCtx, media: Option<velvet_common::models::MediaItem>,
             danmaku::load(all_dm);
         }
 
-        // Load BSB SponsorBlock skip segments (https://bsb.prts.cc) for Bilibili videos
+        // Load BSB SponsorBlock skip segments (https://bsb-mesh01.mumudada.xyz) for Bilibili videos
         if m.provider_kind == velvet_common::models::ProviderKind::Bilibili
             && let Ok(segs) = api::fetch_bili_sponsor(&m.source).await
             && ctx.attach_gen.get_untracked() == my_gen
@@ -349,6 +390,23 @@ pub fn close_transports(ctx: RoomCtx) {
             old.close();
         }
     });
+}
+
+fn schedule_burst_pings(ctx: RoomCtx, conn_gen: u64) {
+    ctx.send_ws(&WsClientMsg::Ping { client_time_ms: now_ms() });
+    for delay_ms in [250_u64, 650_u64] {
+        set_timeout(
+            move || {
+                if !ctx.ws_disposed.get_untracked()
+                    && ctx.ws_gen.get_untracked() == conn_gen
+                    && ctx.ws_connected.get_untracked()
+                {
+                    ctx.send_ws(&WsClientMsg::Ping { client_time_ms: now_ms() });
+                }
+            },
+            std::time::Duration::from_millis(delay_ms),
+        );
+    }
 }
 
 pub fn connect_ws(ctx: RoomCtx, lang: RwSignal<Lang>) {
@@ -391,7 +449,7 @@ pub fn connect_ws(ctx: RoomCtx, lang: RwSignal<Lang>) {
         clear_reconnect_timer(ctx);
         ctx.ws_connected.set(true);
         ctx.ws_label.set(lang.get_untracked().pick("在线 (WS)", "Online (WS)").to_string());
-        ctx.send_ws(&WsClientMsg::Ping { client_time_ms: now_ms() });
+        schedule_burst_pings(ctx, conn_gen);
         if is_reconnect {
             ctx.send_ws(&WsClientMsg::RequestState);
         }
@@ -496,7 +554,7 @@ pub fn connect_sse(ctx: RoomCtx, lang: RwSignal<Lang>) {
         let is_welcome = matches!(msg, WsServerMsg::Welcome { .. });
         handle_server_msg(ctx, msg);
         if is_welcome {
-            ctx.send_ws(&WsClientMsg::Ping { client_time_ms: now_ms() });
+            schedule_burst_pings(ctx, conn_gen);
         }
     });
     es.set_onmessage(Some(on_msg.as_ref().unchecked_ref()));
@@ -548,15 +606,25 @@ pub(super) fn handle_server_msg(ctx: RoomCtx, msg: WsServerMsg) {
             let sample_offset = server_time_ms + rtt / 2 - now_ms();
             ctx.rtt_ms.set(Some(rtt));
             ctx.rtt_samples.update_value(|samples| {
-                if samples.len() >= 6 {
+                if samples.len() >= 12 {
                     samples.remove(0);
                 }
                 samples.push((rtt, sample_offset));
-                if let Some(&(_, best_offset)) = samples.iter().min_by_key(|(r, _)| *r) {
+                if let Some(&(_, best_offset)) = samples.iter().min_by_key(|(r, _)| *r)
+                    && (!ctx.has_clock_offset.get_untracked()
+                        || samples.len() <= 3
+                        || (best_offset - ctx.clock_offset_ms.get_untracked()).abs() >= 40)
+                {
                     ctx.clock_offset_ms.set(best_offset);
                     ctx.has_clock_offset.set(true);
                 }
             });
+            if ctx.initial_sync_pending.get_untracked()
+                && ctx.media_ready.get_untracked()
+                && !ctx.is_scrubbing.get_untracked()
+            {
+                reconcile_playback(ctx);
+            }
         }
         WsServerMsg::Welcome {
             session_id,
@@ -572,10 +640,11 @@ pub(super) fn handle_server_msg(ctx: RoomCtx, msg: WsServerMsg) {
             }
             ctx.last_revision.set(state.revision);
             ctx.playback_state.set(state.clone());
+            ctx.initial_sync_pending.set(true);
             let server_now = now_ms() + ctx.clock_offset_ms.get_untracked();
-            let target_pos = state.projected_position(server_now);
+            let keep_pos = (!state.playing).then(|| state.projected_position(server_now));
             if let Some(m) = state.media.clone() {
-                load_media(ctx, Some(m), Some(target_pos));
+                load_media(ctx, Some(m), keep_pos);
             }
         }
         WsServerMsg::StateSync {
@@ -590,10 +659,11 @@ pub(super) fn handle_server_msg(ctx: RoomCtx, msg: WsServerMsg) {
             let next_id = state.media.as_ref().map(|m| m.id);
             if cur_id != next_id {
                 let server_now = now_ms() + ctx.clock_offset_ms.get_untracked();
-                let target_pos = state.projected_position(server_now);
+                let keep_pos = (!state.playing).then(|| state.projected_position(server_now));
                 ctx.playback_state.set(state.clone());
                 ctx.last_revision.set(state.revision);
-                load_media(ctx, state.media.clone(), Some(target_pos));
+                ctx.initial_sync_pending.set(true);
+                load_media(ctx, state.media.clone(), keep_pos);
                 return;
             }
             apply_state_to_video(ctx, &state);

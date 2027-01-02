@@ -3,6 +3,7 @@ use web_sys::{Storage, Window};
 pub const TOKEN_KEY: &str = "velvet_token";
 pub const LANG_KEY: &str = "velvet_lang";
 pub const QN_KEY: &str = "velvet_bili_qn";
+pub const QUARK_ROUTE_KEY: &str = "velvet_quark_route";
 pub const VOL_KEY: &str = "velvet_volume";
 pub const THEATER_KEY: &str = "velvet_theater";
 pub const BILI_BROWSE_PID_KEY: &str = "velvet_bili_browse_pid";

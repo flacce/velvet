@@ -108,8 +108,8 @@ fn render_playlist_row(
     let media_id = it.media.id;
     let title = it.media.title.clone();
     let dur = it.media.duration_secs;
-    let is_cur = move || ctx.current_media.get().is_some_and(|m| m.id == media_id);
-    let is_selected = move || selected_ids.get().contains(&item_id);
+    let is_cur = move || ctx.current_media.with(|m| m.as_ref().is_some_and(|x| x.id == media_id));
+    let is_selected = move || selected_ids.with(|s| s.contains(&item_id));
     let toggle_select = move || {
         selected_ids.update(|set| {
             if !set.remove(&item_id) {
@@ -200,13 +200,16 @@ pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
 
     // Auto-expand the playlist group containing the currently playing media.
     Effect::new(move |_| {
-        let Some(cur) = ctx.current_media.get() else {
-            return;
-        };
-        let list = ctx.playlist.get();
-        if let Some(item) = list.iter().find(|it| it.media.id == cur.id)
-            && let Some((key, _)) = playlist_group_info(item)
-        {
+        let group_key = ctx.current_media.with(|cur_opt| {
+            let cur = cur_opt.as_ref()?;
+            ctx.playlist.with(|list| {
+                list.iter()
+                    .find(|it| it.media.id == cur.id)
+                    .and_then(playlist_group_info)
+                    .map(|(k, _)| k)
+            })
+        });
+        if let Some(key) = group_key {
             expanded_groups.update(|set| {
                 if !set.contains(&key) {
                     set.insert(key);
@@ -224,19 +227,20 @@ pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
     };
 
     let all_selected = move || {
-        let list = ctx.playlist.get();
-        if list.is_empty() {
-            return false;
-        }
-        let sel = selected_ids.get();
-        list.iter().all(|it| sel.contains(&it.id))
+        ctx.playlist.with(|list| {
+            if list.is_empty() {
+                return false;
+            }
+            selected_ids.with(|sel| list.iter().all(|it| sel.contains(&it.id)))
+        })
     };
 
     let toggle_select_all = move |_| {
         if all_selected() {
             selected_ids.set(BTreeSet::new());
         } else {
-            let ids: BTreeSet<Uuid> = ctx.playlist.get_untracked().into_iter().map(|it| it.id).collect();
+            let ids: BTreeSet<Uuid> =
+                ctx.playlist.with_untracked(|list| list.iter().map(|it| it.id).collect());
             selected_ids.set(ids);
         }
     };
@@ -245,12 +249,14 @@ pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
         if deleting_batch.get_untracked() {
             return;
         }
-        let current_ids: BTreeSet<Uuid> = ctx.playlist.get_untracked().into_iter().map(|it| it.id).collect();
-        let targets: Vec<Uuid> = selected_ids
-            .get_untracked()
-            .into_iter()
-            .filter(|id| current_ids.contains(id))
-            .collect();
+        let targets: Vec<Uuid> = ctx.playlist.with_untracked(|list| {
+            let current_ids: BTreeSet<Uuid> = list.iter().map(|it| it.id).collect();
+            selected_ids
+                .get_untracked()
+                .into_iter()
+                .filter(|id| current_ids.contains(id))
+                .collect()
+        });
         if targets.is_empty() {
             return;
         }
@@ -302,7 +308,7 @@ pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
                 <button type="button" class:active=move || ctx.active_tab.get() == "members"
                         on:click=move |_| ctx.active_tab.set("members")>
                     {move || {
-                        let count = ctx.members.get().len();
+                        let count = ctx.members.with(Vec::len);
                         let has_members = count > 0;
                         let label = lang.get().pick("成员", "Members");
                         view! {
@@ -335,7 +341,7 @@ pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
                         {icon("plus", true)}
                         <span>{move || lang.get().pick("添加影片", "Add Media")}</span>
                     </button>
-                    <Show when=move || ctx.current_media.get().is_some() && !select_mode.get()>
+                    <Show when=move || ctx.current_media.with(Option::is_some) && !select_mode.get()>
                         <button type="button" class="btn sm icon-btn ghost"
                                 title=move || lang.get().pick("取消当前播放", "Stop playback")
                                 aria-label=move || lang.get().pick("取消当前播放", "Stop playback")
@@ -350,7 +356,7 @@ pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
                     </Show>
                     <button type="button"
                             class=move || if select_mode.get() { "btn sm outline" } else { "btn sm ghost" }
-                            prop:disabled=move || ctx.playlist.get().is_empty() && !select_mode.get()
+                            prop:disabled=move || ctx.playlist.with(Vec::is_empty) && !select_mode.get()
                             on:click=toggle_select_mode>
                         <span>{move || if select_mode.get() { lang.get().pick("取消", "Cancel") } else { lang.get().pick("管理", "Select") }}</span>
                     </button>
@@ -379,7 +385,7 @@ pub fn Sidebar(ctx: RoomCtx) -> impl IntoView {
                     </div>
                 </Show>
                 <ul class="list">
-                    <Show when=move || ctx.playlist.get().is_empty()>
+                    <Show when=move || ctx.playlist.with(Vec::is_empty)>
                         <li class="hint">{move || lang.get().pick("播放列表为空", "Playlist is empty")}</li>
                     </Show>
                     {move || {

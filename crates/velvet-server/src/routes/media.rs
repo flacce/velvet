@@ -13,7 +13,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use velvet_common::{
     AppError, BrowseMediaQuery, BrowseMediaResponse, ContainerFormat, DanmakuListResponse,
-    DashTrackInfo, DashTracksMeta, PlaybackEngineHint, ProviderConfig, ProviderKind,
+    DashTrackInfo, DashTracksMeta, MediaCdnOption, PlaybackEngineHint, ProviderConfig, ProviderKind,
     ResolveMediaRequest, ResolveMediaResponse, ResolvedMedia, SniffResult,
 };
 use velvet_providers::{
@@ -21,7 +21,8 @@ use velvet_providers::{
     extract_subtitle_vtt, spawn_remux,
 };
 use velvet_realtime::{
-    proxy_http_stream, proxy_http_stream_with_fallback, serve_local_file_range_with_type,
+    proxy_http_stream, proxy_http_stream_with_fallback, proxy_http_stream_with_type,
+    serve_local_file_range_with_type,
 };
 use uuid::Uuid;
 
@@ -53,6 +54,45 @@ pub async fn browse_media(
         path: q.path,
         entries,
     }))
+}
+
+fn effective_content_type(mime: &str) -> Option<&str> {
+    if mime.is_empty() || mime.eq_ignore_ascii_case("application/octet-stream") {
+        None
+    } else {
+        Some(mime)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn register_dash_track_proxy(
+    state: &AppState,
+    target: &str,
+    active_quality: u32,
+    active_cdn: &str,
+    track_name: &str,
+    primary_url: &str,
+    fallback_urls: &[String],
+    headers: &BTreeMap<String, String>,
+) -> String {
+    if let Some(ref edge) = state.edge_proxy {
+        return edge.sign_url(primary_url, fallback_urls.first().map(String::as_str));
+    }
+    let mut urls = Vec::with_capacity(1 + fallback_urls.len());
+    urls.push(primary_url.to_string());
+    urls.extend(fallback_urls.iter().cloned());
+    let tok = deterministic_media_token(target, active_quality, active_cdn, track_name);
+    state
+        .segment_cache
+        .insert(
+            tok.clone(),
+            CachedSegmentTarget {
+                urls,
+                headers: headers.clone(),
+            },
+        )
+        .await;
+    format!("/api/media/segment/{tok}")
 }
 
 fn deterministic_media_token(
@@ -179,62 +219,32 @@ pub async fn resolve_media(
         };
         match output {
             BiliResolveOutput::Dash(dash) => {
-                let video_proxy = if let Some(ref edge) = state.edge_proxy {
-                    edge.sign_url(
-                        &dash.video.url,
-                        dash.video.fallback_urls.first().map(String::as_str),
-                    )
-                } else {
-                    let mut video_urls = vec![dash.video.url.clone()];
-                    video_urls.extend(dash.video.fallback_urls.iter().cloned());
-                    let video_tok = deterministic_media_token(
-                        &req.target,
-                        dash.active_quality,
-                        &dash.active_cdn,
-                        "video",
-                    );
-                    let url = format!("/api/media/segment/{video_tok}");
-                    state
-                        .segment_cache
-                        .insert(
-                            video_tok,
-                            CachedSegmentTarget {
-                                urls: video_urls,
-                                headers: dash.headers.clone(),
-                            },
-                        )
-                        .await;
-                    url
-                };
+                let video_proxy = register_dash_track_proxy(
+                    &state,
+                    &req.target,
+                    dash.active_quality,
+                    &dash.active_cdn,
+                    "video",
+                    &dash.video.url,
+                    &dash.video.fallback_urls,
+                    &dash.headers,
+                )
+                .await;
 
                 let audio_proxy = if let Some(ref audio) = dash.audio {
-                    if let Some(ref edge) = state.edge_proxy {
-                        Some(edge.sign_url(
-                            &audio.url,
-                            audio.fallback_urls.first().map(String::as_str),
-                        ))
-                    } else {
-                        let mut audio_urls = vec![audio.url.clone()];
-                        audio_urls.extend(audio.fallback_urls.iter().cloned());
-                        let audio_tok = deterministic_media_token(
+                    Some(
+                        register_dash_track_proxy(
+                            &state,
                             &req.target,
                             dash.active_quality,
                             &dash.active_cdn,
                             "audio",
-                        );
-                        let url = format!("/api/media/segment/{audio_tok}");
-                        state
-                            .segment_cache
-                            .insert(
-                                audio_tok,
-                                CachedSegmentTarget {
-                                    urls: audio_urls,
-                                    headers: dash.headers.clone(),
-                                },
-                            )
-                            .await;
-                        Some(url)
-                    }
+                            &audio.url,
+                            &audio.fallback_urls,
+                            &dash.headers,
+                        )
+                        .await,
+                    )
                 } else {
                     None
                 };
@@ -364,8 +374,25 @@ pub async fn resolve_media(
         && let Some(ref raw_url) = resolved.url
         && is_quark_edge_url(raw_url)
     {
-        resolved.url = Some(edge.sign_url(raw_url, None));
-        resolved.use_proxy = false;
+        resolved.cdns = vec![
+            MediaCdnOption {
+                id: "proxy".to_string(),
+                label: "服务端代理".to_string(),
+            },
+            MediaCdnOption {
+                id: "edge".to_string(),
+                label: "ESA 边缘代理".to_string(),
+            },
+        ];
+        if req.cdn.as_deref() == Some("edge") {
+            resolved.url = Some(edge.sign_url(raw_url, None));
+            resolved.use_proxy = false;
+            resolved.active_cdn = Some("edge".to_string());
+        } else {
+            resolved.url = Some(format!("/api/media/stream?{qs}"));
+            resolved.use_proxy = true;
+            resolved.active_cdn = Some("proxy".to_string());
+        }
     } else if resolved.local_path.is_some() || resolved.use_proxy || !resolved.headers.is_empty() {
         resolved.url = Some(format!("/api/media/stream?{qs}"));
     }
@@ -443,8 +470,8 @@ pub async fn stream_media(
         .resolve_provider_config(q.provider_id, q.provider_kind, &q.target)
         .await?;
     let key = resolve_cache_key(&cfg, &q.target, q.qn, q.cdn.as_deref());
-    let resolved = if let Some(cached) = state.resolve_cache.get(&key).await {
-        cached
+    let (resolved, from_cache) = if let Some(cached) = state.resolve_cache.get(&key).await {
+        (cached, true)
     } else {
         let fresh = if cfg.kind == ProviderKind::Bilibili {
             match state
@@ -467,8 +494,8 @@ pub async fn stream_media(
         } else {
             state.providers.resolve(&cfg, &q.target).await?
         };
-        state.resolve_cache.insert(key, fresh.clone()).await;
-        fresh
+        state.resolve_cache.insert(key.clone(), fresh.clone()).await;
+        (fresh, false)
     };
 
     if let Some(local_path) = resolved.local_path {
@@ -484,7 +511,47 @@ pub async fn stream_media(
         .url
         .ok_or_else(|| AppError::Provider("解析后的影片没有可播放的地址".into()))?;
     let fwd_headers = to_header_map(&resolved.headers);
-    Ok(proxy_http_stream(&state.http_client, &upstream_url, &fwd_headers, &req_headers).await)
+    let content_type_override = effective_content_type(&resolved.sniff.mime_type);
+    let resp = proxy_http_stream_with_type(
+        &state.http_client,
+        &upstream_url,
+        &fwd_headers,
+        &req_headers,
+        content_type_override,
+    )
+    .await;
+
+    if matches!(
+        resp.status(),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::GONE
+    ) && (from_cache || cfg.kind == ProviderKind::Alist)
+        && cfg.kind != ProviderKind::Bilibili
+    {
+        state.resolve_cache.invalidate(&key).await;
+        if cfg.kind == ProviderKind::Alist {
+            state
+                .providers
+                .alist_invalidate_link(cfg.id, &q.target)
+                .await;
+        }
+        if let Ok(fresh) = state.providers.resolve(&cfg, &q.target).await
+            && let Some(fresh_url) = fresh.url.clone()
+        {
+            state.resolve_cache.insert(key, fresh.clone()).await;
+            let fresh_headers = to_header_map(&fresh.headers);
+            let fresh_ct = effective_content_type(&fresh.sniff.mime_type);
+            return Ok(proxy_http_stream_with_type(
+                &state.http_client,
+                &fresh_url,
+                &fresh_headers,
+                &req_headers,
+                fresh_ct,
+            )
+            .await);
+        }
+    }
+
+    Ok(resp)
 }
 
 pub async fn remux_media(

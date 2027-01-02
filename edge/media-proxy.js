@@ -30,6 +30,7 @@ const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const SEGMENT_CACHE_CONTROL = "public, max-age=1800";
+const QUARK_OPEN_RANGE_CAP = 16 * 1024 * 1024;
 const RETRYABLE_STATUSES = new Set([403, 404, 500, 502, 503, 504]);
 
 // Set VELVET_EDGE_PROXY_SECRET here only if your ESA runtime does not expose env.
@@ -168,18 +169,31 @@ function shouldSendBiliReferer(targetUrl) {
 
 function buildUpstreamHeaders(request, targetUrl) {
   const headers = new Headers();
-  if (shouldSendBiliReferer(targetUrl)) {
+  const isBili = shouldSendBiliReferer(targetUrl);
+  if (isBili) {
     headers.set("Referer", DEFAULT_REFERER);
   }
   headers.set("User-Agent", DEFAULT_USER_AGENT);
   const range = request.headers.get("Range");
-  if (range) headers.set("Range", range);
+  if (range) {
+    const openMatch = !isBili && range.trim().match(/^bytes=(\d+)-$/i);
+    if (openMatch) {
+      const start = Number(openMatch[1]);
+      if (Number.isFinite(start) && start >= 0) {
+        headers.set("Range", `bytes=${start}-${start + QUARK_OPEN_RANGE_CAP - 1}`);
+      } else {
+        headers.set("Range", range);
+      }
+    } else {
+      headers.set("Range", range);
+    }
+  }
   const ifRange = request.headers.get("If-Range");
   if (ifRange) headers.set("If-Range", ifRange);
   return headers;
 }
 
-function buildClientResponse(upstreamResp, request) {
+function buildClientResponse(upstreamResp, request, targetUrl) {
   const out = new Headers();
   const passThrough = [
     "content-type",
@@ -193,13 +207,27 @@ function buildClientResponse(upstreamResp, request) {
     const val = upstreamResp.headers.get(name);
     if (val) out.set(name, val);
   }
-  if (!out.has("accept-ranges")) {
-    out.set("Accept-Ranges", "bytes");
-  }
+  const isBili = shouldSendBiliReferer(targetUrl);
   if (upstreamResp.status === 200 || upstreamResp.status === 206) {
-    out.set("Cache-Control", SEGMENT_CACHE_CONTROL);
+    if (!isBili) {
+      const ct = (out.get("content-type") || "").toLowerCase();
+      if (
+        !ct ||
+        ct.startsWith("application/octet-stream") ||
+        ct.startsWith("binary/octet-stream")
+      ) {
+        out.set("Content-Type", "video/mp4");
+      }
+    }
+    out.set(
+      "Cache-Control",
+      isBili ? SEGMENT_CACHE_CONTROL : "private, no-store",
+    );
   } else {
     out.set("Cache-Control", "no-store");
+  }
+  if (!out.has("accept-ranges")) {
+    out.set("Accept-Ranges", "bytes");
   }
   const cors = corsHeaders(request);
   for (const [k, v] of Object.entries(cors)) {
@@ -267,6 +295,7 @@ async function handleRequest(request, env) {
   }
 
   let lastResp = null;
+  let lastTarget = "";
   for (let i = 0; i < candidates.length; i += 1) {
     const target = candidates[i];
     const upstreamHeaders = buildUpstreamHeaders(request, target);
@@ -277,9 +306,10 @@ async function handleRequest(request, env) {
         redirect: "follow",
       });
       if (resp.status === 200 || resp.status === 206) {
-        return buildClientResponse(resp, request);
+        return buildClientResponse(resp, request, target);
       }
       lastResp = resp;
+      lastTarget = target;
       if (!RETRYABLE_STATUSES.has(resp.status)) {
         break;
       }
@@ -289,7 +319,7 @@ async function handleRequest(request, env) {
   }
 
   if (lastResp) {
-    return buildClientResponse(lastResp, request);
+    return buildClientResponse(lastResp, request, lastTarget);
   }
   return textResponse(502, "Upstream media fetch failed", request);
 }

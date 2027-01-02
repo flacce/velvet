@@ -1,6 +1,5 @@
 //! Generic HTTP(S) direct-link provider (`MP4`, `HLS`, `FLV`, `DASH`, `WebM`).
 
-use std::collections::BTreeMap;
 use std::future::Future;
 use std::time::Duration;
 
@@ -28,35 +27,12 @@ impl DirectProvider {
             .timeout(Duration::from_secs(20))
             .build()
             .unwrap_or_default();
-        Self { client }
+        Self::with_client(client)
     }
 
-    fn extract_headers(config: &ProviderConfig) -> BTreeMap<String, String> {
-        let mut headers = BTreeMap::new();
-        for (k, v) in &config.options {
-            if v.trim().is_empty() {
-                continue;
-            }
-            match k.as_str() {
-                "user_agent" | "User-Agent" => {
-                    headers.insert("User-Agent".to_string(), v.clone());
-                }
-                "referer" | "Referer" => {
-                    headers.insert("Referer".to_string(), v.clone());
-                }
-                "cookie" | "Cookie" => {
-                    headers.insert("Cookie".to_string(), v.clone());
-                }
-                other if other.starts_with("header_") => {
-                    let name = &other["header_".len()..];
-                    if !name.is_empty() {
-                        headers.insert(name.to_string(), v.clone());
-                    }
-                }
-                _ => {}
-            }
-        }
-        headers
+    /// Creates a [`DirectProvider`] that reuses a shared HTTP connection pool.
+    pub fn with_client(client: reqwest::Client) -> Self {
+        Self { client }
     }
 
     async fn resolve_inner(
@@ -76,7 +52,7 @@ impl DirectProvider {
             }
         }
 
-        let headers = Self::extract_headers(config);
+        let headers = crate::collect_forward_headers(config);
         let skip_probe = config
             .options
             .get("skip_sniff")

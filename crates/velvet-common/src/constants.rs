@@ -31,3 +31,6 @@ pub const APP_NAME: &str = "velvet";
 
 /// Application version from Cargo package metadata.
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Default desktop Chrome User-Agent used when fetching or proxying upstream media.
+pub const DEFAULT_BROWSER_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";

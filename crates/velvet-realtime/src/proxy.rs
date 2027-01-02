@@ -9,7 +9,7 @@ use std::path::Path;
 
 use axum::body::Body;
 use axum::response::Response;
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
 use http::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_RANGE,
@@ -268,14 +268,16 @@ pub async fn serve_local_file_range_with_type(
 
     tokio::spawn(async move {
         let mut remaining = bytes_to_send;
-        let mut buf = vec![0u8; STREAM_CHUNK_SIZE];
+        let mut buf = BytesMut::with_capacity(STREAM_CHUNK_SIZE.min(remaining as usize).max(1));
         while remaining > 0 {
-            let to_read = (remaining as usize).min(buf.len());
-            match file.read(&mut buf[..to_read]).await {
+            let to_read = (remaining as usize).min(STREAM_CHUNK_SIZE);
+            buf.reserve(to_read);
+            let mut limited = (&mut file).take(to_read as u64);
+            match limited.read_buf(&mut buf).await {
                 Ok(0) => break,
                 Ok(n) => {
                     remaining -= n as u64;
-                    if tx.send(Ok(Bytes::copy_from_slice(&buf[..n]))).await.is_err() {
+                    if tx.send(Ok(buf.split().freeze())).await.is_err() {
                         trace!(path = %path_log, "client disconnected during local range stream");
                         break;
                     }
@@ -348,7 +350,33 @@ pub async fn proxy_http_stream(
     forward_headers: &HeaderMap,
     req_headers: &HeaderMap,
 ) -> Response {
-    proxy_http_stream_with_fallback(client, &[url.to_string()], forward_headers, req_headers).await
+    proxy_http_stream_with_fallback_and_type(
+        client,
+        &[url.to_string()],
+        forward_headers,
+        req_headers,
+        None,
+    )
+    .await
+}
+
+/// Variant of [`proxy_http_stream`] accepting a sniffed `Content-Type` override
+/// used when the upstream omits `Content-Type` or responds with `application/octet-stream`.
+pub async fn proxy_http_stream_with_type(
+    client: &reqwest::Client,
+    url: &str,
+    forward_headers: &HeaderMap,
+    req_headers: &HeaderMap,
+    content_type_override: Option<&str>,
+) -> Response {
+    proxy_http_stream_with_fallback_and_type(
+        client,
+        &[url.to_string()],
+        forward_headers,
+        req_headers,
+        content_type_override,
+    )
+    .await
 }
 
 /// Variant of [`proxy_http_stream`] that cycles across fallback candidate URLs
@@ -361,6 +389,17 @@ pub async fn proxy_http_stream_with_fallback(
     urls: &[String],
     forward_headers: &HeaderMap,
     req_headers: &HeaderMap,
+) -> Response {
+    proxy_http_stream_with_fallback_and_type(client, urls, forward_headers, req_headers, None).await
+}
+
+/// Variant of [`proxy_http_stream_with_fallback`] accepting a sniffed `Content-Type` override.
+pub async fn proxy_http_stream_with_fallback_and_type(
+    client: &reqwest::Client,
+    urls: &[String],
+    forward_headers: &HeaderMap,
+    req_headers: &HeaderMap,
+    content_type_override: Option<&str>,
 ) -> Response {
     if urls.is_empty() {
         return simple_response(StatusCode::BAD_GATEWAY, "no upstream segment candidates");
@@ -565,6 +604,24 @@ pub async fn proxy_http_stream_with_fallback(
     ] {
         if let Some(val) = upstream_headers.get(&hdr) {
             resp_headers.insert(hdr, val.clone());
+        }
+    }
+    if let Some(override_ct) = content_type_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("application/octet-stream"))
+    {
+        let should_override = resp_headers
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(|ct| {
+                let lower = ct.trim().to_ascii_lowercase();
+                lower.is_empty()
+                    || lower.starts_with("application/octet-stream")
+                    || lower.starts_with("binary/octet-stream")
+            })
+            .unwrap_or(true);
+        if should_override && let Ok(val) = HeaderValue::from_str(override_ct) {
+            resp_headers.insert(CONTENT_TYPE, val);
         }
     }
     if !resp_headers.contains_key(ACCEPT_RANGES) {

@@ -1,21 +1,30 @@
 //! Embedded single-binary WebUI assets and SPA asset server helpers.
 
+use std::io::Read;
+
 use axum::body::Body;
 use axum::response::Response;
+use flate2::read::GzDecoder;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 
 pub use velvet_common::{APP_NAME, APP_VERSION};
 
-/// A compile-time embedded static web asset with pre-compressed variants.
+/// A compile-time embedded static web asset stored in gzip-compressed form.
 #[derive(Debug)]
 pub struct EmbeddedAsset {
     pub path: &'static str,
     pub content_type: &'static str,
     pub etag: &'static str,
-    pub raw: &'static [u8],
-    pub br: &'static [u8],
     pub gz: &'static [u8],
     pub is_immutable: bool,
+}
+
+fn gunzip(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    GzDecoder::new(data)
+        .read_to_end(&mut out)
+        .expect("decompress embedded gzip asset");
+    out
 }
 
 include!(concat!(env!("OUT_DIR"), "/generated_assets.rs"));
@@ -41,7 +50,7 @@ pub fn get_asset(path: &str) -> Option<&'static EmbeddedAsset> {
 }
 
 /// Serves an embedded asset (with SPA fallback to `/index.html`), honoring
-/// `If-None-Match` (`304 Not Modified`) and `Accept-Encoding` (`br` / `gzip` / identity).
+/// `If-None-Match` (`304 Not Modified`) and `Accept-Encoding` (`gzip` / identity).
 pub fn serve_asset(path: &str, headers: &HeaderMap) -> Response {
     let clean = path.split('?').next().unwrap_or(path);
     let asset = get_asset(clean).or_else(|| {
@@ -81,28 +90,23 @@ pub fn serve_asset(path: &str, headers: &HeaderMap) -> Response {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
 
-    let (body, encoding): (&'static [u8], Option<&'static str>) =
-        if accepts_encoding(accept_encoding, "br") && asset.br.len() < asset.raw.len() {
-            (asset.br, Some("br"))
-        } else if accepts_encoding(accept_encoding, "gzip") && asset.gz.len() < asset.raw.len() {
-            (asset.gz, Some("gzip"))
-        } else {
-            (asset.raw, None)
-        };
-
     let mut builder = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, asset.content_type)
         .header(header::ETAG, asset.etag)
         .header(header::CACHE_CONTROL, cache_control)
-        .header(header::VARY, "Accept-Encoding")
-        .header(header::CONTENT_LENGTH, body.len());
+        .header(header::VARY, "Accept-Encoding");
 
-    if let Some(enc) = encoding {
-        builder = builder.header(header::CONTENT_ENCODING, HeaderValue::from_static(enc));
+    if accepts_encoding(accept_encoding, "gzip") {
+        builder = builder
+            .header(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"))
+            .header(header::CONTENT_LENGTH, asset.gz.len());
+        builder.body(Body::from(asset.gz)).unwrap()
+    } else {
+        let raw = gunzip(asset.gz);
+        builder = builder.header(header::CONTENT_LENGTH, raw.len());
+        builder.body(Body::from(raw)).unwrap()
     }
-
-    builder.body(Body::from(body)).unwrap()
 }
 
 fn should_spa_fallback(path: &str) -> bool {
@@ -166,8 +170,6 @@ mod tests {
 
         for path in required {
             let asset = get_asset(path).unwrap_or_else(|| panic!("missing asset {path}"));
-            assert!(!asset.raw.is_empty(), "{path} raw empty");
-            assert!(!asset.br.is_empty(), "{path} br empty");
             assert!(!asset.gz.is_empty(), "{path} gz empty");
             assert!(
                 asset.etag.starts_with('"') && asset.etag.ends_with('"') && asset.etag.len() > 10,
@@ -177,7 +179,8 @@ mod tests {
             assert!(!asset.content_type.is_empty(), "{path} content_type empty");
         }
 
-        let index_html = std::str::from_utf8(get_asset("/index.html").unwrap().raw)
+        let index_bytes = gunzip(get_asset("/index.html").unwrap().gz);
+        let index_html = std::str::from_utf8(&index_bytes)
             .expect("index.html must be valid utf-8");
         for needle in [
             r#"lang="zh-CN""#,
@@ -193,10 +196,10 @@ mod tests {
     }
 
     #[test]
-    fn serve_asset_negotiates_brotli_gzip_and_304() {
+    fn serve_asset_negotiates_gzip_identity_and_304() {
         let asset = get_asset("/css/tokens.css").expect("tokens.css must exist");
 
-        // Brotli
+        // Accept-Encoding including br/gzip selects gzip
         let mut h_br = HeaderMap::new();
         h_br.insert(
             header::ACCEPT_ENCODING,
@@ -206,7 +209,7 @@ mod tests {
         assert_eq!(resp_br.status(), StatusCode::OK);
         assert_eq!(
             resp_br.headers().get(header::CONTENT_ENCODING).and_then(|v| v.to_str().ok()),
-            Some("br")
+            Some("gzip")
         );
         assert_eq!(
             resp_br.headers().get(header::ETAG).and_then(|v| v.to_str().ok()),

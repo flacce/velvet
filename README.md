@@ -10,7 +10,7 @@ The workspace is organized into 6 backend/shared crates plus a standalone Leptos
 | --- | --- |
 | `velvet-common` | Shared domain models, `AppError` / `HttpStatus`, `MediaProvider` trait, WebSocket protocol (`WsClientMsg` / `WsServerMsg`), and REST DTOs. |
 | `velvet-storage` | Async SQLite WAL storage (`sqlx`), Argon2id password hashing, HS256 JWT (`jsonwebtoken`), CRUD repositories, and `BTreeMap` danmaku timeline index. |
-| `velvet-providers` | Media providers (`local`, `alist`, `direct`, `bilibili`), Bilibili WBI signing + `buvid3`/`buvid4` caching + DASH multi-quality + CDN switcher + **recommended feed / watch history / BSB SponsorBlock (`bsb.prts.cc`)** + pure-Rust MPD generator + native XML danmaku decoder, magic-bytes container sniffer, FFmpeg lossless fMP4 remuxing, and subtitle extraction. |
+| `velvet-providers` | Media providers (`local`, `alist`, `direct`, `bilibili`), Bilibili WBI signing + `buvid3`/`buvid4` caching + DASH multi-quality + CDN switcher + **recommended feed / watch history / BSB SponsorBlock (`bsb-mesh01.mumudada.xyz`)** + pure-Rust MPD generator + native XML danmaku decoder, magic-bytes container sniffer, FFmpeg lossless fMP4 remuxing, and subtitle extraction. |
 | `velvet-realtime` | `DashMap`-backed `RoomHub`, `RoomChannel` playback state machine with **monotonic `Instant` clock anchor**, **`tokio::sync::watch<PlaybackState>`** decoupling, **zero-copy `Utf8Bytes` WebSocket fan-out**, RTT-aware position projection, and HTTP `206 Partial Content` local/upstream streaming proxy (256 KiB chunks). |
 | `velvet-frontend` | Pure-Rust **Leptos `0.8` CSR (WASM)** frontend (`{audio,danmaku,bridge,mse,mse_sidx}.rs` + `room/{mod,state,ws,player,sidebar,bili_feed}.rs`) with **pure-Rust WASM MSE player (`rust_mse`)** (`ManagedMediaSource`/`MediaSource` + zero-dep ISOBMFF `sidx` parser), **pure-WASM Web Audio enhancer** (`AudioContext` + `DynamicsCompressorNode` + `GainNode`), **pure-WASM HiDPI offscreen-sprite Canvas2D danmaku renderer** (`ResizeObserver` + `requestAnimationFrame`), automatic **WebSocket → SSE + HTTP POST fallback**, mobile danmaku toggle, BSB SponsorBlock auto-skip toggle, `revision` guard, NTP min-RTT filter, smooth `±3%` rate-nudge sync, and pure-Rust lazy loaders for `hls.js` / `mpegts.js`. |
 | `velvet-webui` | Compile-time embedded assets (`velvet-frontend` pure-Rust WASM bundle + `css/` + lazy `vendor/` MSE players) pre-compressed with Brotli/Gzip, SHA-256 `ETag`, and SPA fallback. |
@@ -52,7 +52,7 @@ velvet admin --db velvet.db --user root --password "new-secret"
 ### Multi-Account & Private Cinema Access
 
 - **Public registration**: **Disabled by default** (`--allow-registration false`). Administrators can toggle it live at any time inside **Account Management** (`GET/PUT /api/admin/settings`, persisted in SQLite `app_meta`).
-- **Auth rate limiting**: `/api/auth/login` and `/api/auth/register` enforce an in-memory per-IP sliding window (`20 req / 60s`, returning HTTP `429` with `RATE_LIMITED`). Client IP resolves from `Ali-CDN-Real-IP`, `EO-Connecting-IP`, `CF-Connecting-IP`, `True-Client-IP`, `X-Forwarded-For`, `X-Real-IP`, or socket `ConnectInfo`.
+- **Auth rate limiting**: `/api/auth/login` and `/api/auth/register` enforce an in-memory per-IP sliding window (`20 req / 60s`, returning HTTP `429` with `RATE_LIMITED`). Client IP resolves from `Ali-CDN-Real-IP`, `EO-Connecting-IP`, `CF-Connecting-IP`, `True-Client-IP`, `X-Forwarded-For`, `X-Real-IP`, or socket `ConnectInfo` (each validated as an IP address; optionally restrict trusted header names via `VELVET_TRUSTED_IP_HEADER`, comma-separated).
 - **Self-service password change**: Logged-in users can click their username in the top bar to change their password (`POST /api/auth/password`).
 - **Admin account management**: Administrators see **Account Management** in the top bar to list, create, ban/unban, promote/demote, reset passwords, and delete accounts (`GET/POST /api/admin/users`, `PUT/DELETE /api/admin/users/{id}`). The last active administrator cannot be deleted, banned, or demoted.
 
@@ -111,7 +111,7 @@ The **Media Providers** modal is organized into 3 dedicated tabs: **`Bilibili Ac
    - Caches `buvid3`/`buvid4` (`/x/frontend/finger/spi`) and signs `/x/player/wbi/playurl` (`fnval=4048&fourk=1`) requests with WBI `w_rid`/`wts` keys from `/x/web-interface/nav`.
    - **DASH multi-quality, pure-Rust MSE (`rust_mse`) & automatic Aliyun CDN probing**: Returns direct `dash_tracks` metadata (`init_range`, `index_range`, signed edge or `/api/media/segment/{token}` URLs) alongside pure-Rust MPEG-DASH MPDs (`/api/media/mpd/{token}`). The frontend plays Bilibili DASH streams exclusively via the zero-dependency pure-Rust WASM MSE player (`mse.rs` + `mse_sidx.rs` with `ManagedMediaSource`/`MediaSource`, sliding buffer window, back-buffer eviction, instant abort-on-seek, and capped retry backoff; `dash.js` retired). Prefers H.264 (`avc1`) over HEVC/AV1 for broad hardware decoding, automatically probes Aliyun UPOS mirrors (`ali` / `alib` / `alio1`) to pick the lowest-latency clean node while avoiding `os=mcdn` / PCDN, and exposes a live quality selector in the room status bar (persisted in `localStorage`). Click the `RTT` badge to trigger an immediate `Ping` + `RequestState` manual sync.
    - **Recommended feed & Watch history** (`GET /api/providers/{id}/bilibili/rcmd`, `GET /api/providers/{id}/bilibili/history`) with **decoupled Feed / Playback accounts** (browse recommendations/history with one account, bind a VIP account to `MediaItem.provider_id` so all room viewers stream via the same server-side proxy without exposing cookies).
-   - **BSB SponsorBlock auto-skip** (`GET /api/media/sponsor` backed by `https://bsb.prts.cc/api/skipSegments`) with an in-player **Skip** toggle.
+   - **BSB SponsorBlock auto-skip** (`GET /api/media/sponsor` backed by `https://bsb-mesh01.mumudada.xyz/api/skipSegments`, overrideable via `VELVET_BSB_API_URL`) with an in-player **Skip** toggle (shown only for Bilibili videos).
    - Automatically fetches and decodes native Bilibili XML danmaku (`comment.bilibili.com/{cid}.xml` / `dm/list.so`, plain/raw-deflate/zlib) via `GET /api/media/danmaku`.
    - Reports resolved quality label alongside live `<video>` pixel dimensions in the room status bar.
 2. **`alist`**: OpenList/AList API v3 client with single-step **Login & Add**, SHA-256 hash login fallback, optional 2FA OTP, direct token support, and `401` cache refresh.
@@ -132,7 +132,6 @@ The **Media Providers** modal is organized into 3 dedicated tabs: **`Bilibili Ac
 # Build Leptos WASM frontend and embed into velvet-webui
 (cd crates/velvet-frontend && trunk build --release)
 cp crates/velvet-frontend/dist/index.html crates/velvet-webui/assets/index.html
-cp crates/velvet-frontend/dist/media_bridge.js crates/velvet-webui/assets/media_bridge.js
 cp crates/velvet-frontend/dist/velvet-frontend-*.{js,wasm} crates/velvet-webui/assets/
 
 cargo test --workspace
